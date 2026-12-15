@@ -1,3 +1,12 @@
+/**
+ * Dealer-portal cancellation entry points.
+ *
+ * Deliberately `without sharing`: Policy__c (and several sibling config objects)
+ * are External-Sharing=Private with no share rows for portal users, so running
+ * sharing-enforced here would return zero policy rows and break the form. Access
+ * is therefore enforced explicitly by PortalApplicationAccess on every
+ * Id-parameterised entry point below.
+ */
 public without sharing class ApplicationCancellationController {
     
     /**
@@ -17,6 +26,8 @@ public without sharing class ApplicationCancellationController {
      */
     @AuraEnabled(cacheable=true)
     public static CancellationVehicleInfo getVehicleInfoForCancellation(Id applicationId) {
+        assertDealerAccess(applicationId);
+
         try {
             Application__c app = [
                 SELECT Id, 
@@ -93,6 +104,8 @@ public static List<Policy__c> getPolicies() {
             throw new AuraHandledException('Application Id is required');
         }
 
+        // Destructive path: guarded before anything is inserted or cancelled,
+        // and again immediately before the application itself is mutated.
         assertDealerAccess(applicationId);
 
         try {
@@ -128,6 +141,7 @@ public static List<Policy__c> getPolicies() {
                 CancellationModalController.cancelSelectedPackages(applicationId, packageIds);
             } else {
                 // No active packages — directly cancel the application
+                assertDealerAccess(applicationId); // re-check before the mutation
                 Application__c appToUpdate = new Application__c(Id = applicationId);
                 appToUpdate.Application_Status__c = 'Cancelled';
                 update appToUpdate;
@@ -147,24 +161,14 @@ public static List<Policy__c> getPolicies() {
 
 
     /**
-     * Portal users may only cancel their own dealership's application.
-     * Internal users are unaffected.
+     * Portal users may only act on an application that is attributed to them as
+     * Sales Rep (or that predates rep attribution and is still theirs) inside
+     * their own dealership. Internal users are unaffected.
+     *
+     * The predicate lives in PortalApplicationAccess so the list view, the action
+     * board and this write path all evaluate the same rule.
      */
     private static void assertDealerAccess(Id applicationId) {
-        if (UserInfo.getUserType() != 'PowerPartner') {
-            return;
-        }
-        List<User> me = [SELECT ContactId FROM User WHERE Id = :UserInfo.getUserId() LIMIT 1];
-        if (me.isEmpty() || me[0].ContactId == null) {
-            throw new AuraHandledException('Your portal user is not linked to a dealership.');
-        }
-        List<Contact> contacts = [SELECT AccountId FROM Contact WHERE Id = :me[0].ContactId LIMIT 1];
-        if (contacts.isEmpty() || contacts[0].AccountId == null) {
-            throw new AuraHandledException('Your portal user is not linked to a dealership.');
-        }
-        List<Application__c> apps = [SELECT Dealer_Name__c FROM Application__c WHERE Id = :applicationId LIMIT 1];
-        if (apps.isEmpty() || apps[0].Dealer_Name__c != contacts[0].AccountId) {
-            throw new AuraHandledException('This application belongs to another dealership.');
-        }
+        PortalApplicationAccess.assertWritable(applicationId);
     }
 }

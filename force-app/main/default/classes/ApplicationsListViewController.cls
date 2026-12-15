@@ -142,9 +142,27 @@ public with sharing class ApplicationsListViewController {
         return String.join(conditions, ' AND ');
     }
 
+    /**
+     * Appends the dealer-portal scope (Sales_Rep__c attribution + dealership
+     * boundary) to a where clause. No-op for internal users.
+     *
+     * The clause uses the bind variables declared in the caller's scope:
+     *   repContactId, meUserId, dealerAccountId
+     */
+    private static String applyPortalScope(String whereClause) {
+        String scope = PortalApplicationAccess.portalScopeClause();
+        return (scope == null) ? whereClause : (whereClause + ' AND ' + scope);
+    }
+
     private static Integer getApplicationsCount(String searchTerm, String statusFilter, Date fromDate, Date toDate) {
         Datetime fromDt = fromDate != null ? DateTime.newInstance(fromDate, Time.newInstance(0, 0, 0, 0)) : null;
         Datetime toDt   = toDate   != null ? DateTime.newInstance(toDate.addDays(1), Time.newInstance(0, 0, 0, 0)) : null;
+
+        // Bind variables consumed by PortalApplicationAccess.portalScopeClause()
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        Id repContactId = ctx.contactId;
+        Id meUserId = ctx.userId;
+        Id dealerAccountId = ctx.accountId;
 
         // Pre-resolve cancelled package app IDs for bind variable
         Set<Id> cancelledAppIds = (statusFilter == 'Cancelled') ? getCancelledPackageAppIds() : new Set<Id>();
@@ -152,6 +170,7 @@ public with sharing class ApplicationsListViewController {
         String whereClause = buildWhereClause(searchTerm, statusFilter);
         if (fromDt != null) whereClause += ' AND CreatedDate >= :fromDt';
         if (toDt   != null) whereClause += ' AND CreatedDate < :toDt';
+        whereClause = applyPortalScope(whereClause);
 
         return Database.countQuery('SELECT COUNT() FROM Application__c WHERE ' + whereClause);
     }
@@ -160,12 +179,19 @@ public with sharing class ApplicationsListViewController {
         Datetime fromDt = fromDate != null ? DateTime.newInstance(fromDate, Time.newInstance(0, 0, 0, 0)) : null;
         Datetime toDt   = toDate   != null ? DateTime.newInstance(toDate.addDays(1), Time.newInstance(0, 0, 0, 0)) : null;
 
+        // Bind variables consumed by PortalApplicationAccess.portalScopeClause()
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        Id repContactId = ctx.contactId;
+        Id meUserId = ctx.userId;
+        Id dealerAccountId = ctx.accountId;
+
         // Pre-resolve cancelled package app IDs for bind variable
         Set<Id> cancelledAppIds = (statusFilter == 'Cancelled') ? getCancelledPackageAppIds() : new Set<Id>();
 
         String whereClause = buildWhereClause(searchTerm, statusFilter);
         if (fromDt != null) whereClause += ' AND CreatedDate >= :fromDt';
         if (toDt   != null) whereClause += ' AND CreatedDate < :toDt';
+        whereClause = applyPortalScope(whereClause);
 
         String fields = 'Id, Name, CreatedDate, Vehicle__c, Vehicle__r.Name, Vehicle_VIN__c, Odometer__c, Application_Status__c, Cancellation_Status__c, Payment_Status__c, Odometer_Unit__c, Vehicle_Purchase_Price__c, Customer_Name__c, Customer_Name__r.Name, Customer_Name__r.BillingStreet, Customer_Name__r.BillingCity, Customer_Name__r.BillingState, Customer_Name__r.BillingPostalCode';
         String query = 'SELECT ' + fields + ' FROM Application__c WHERE ' + whereClause + ' ORDER BY CreatedDate DESC LIMIT ' + pageSize + ' OFFSET ' + offset;
@@ -301,13 +327,22 @@ public with sharing class ApplicationsListViewController {
     }
 
     /**
-     * Create a new Application record with 'Application' record type
+     * Create a new Application record with 'Application' record type.
+     *
+     * The creator becomes the Sales Rep so the record is attributable from the
+     * moment it exists: the list view filters on Sales_Rep__c, and without this
+     * a freshly created Draft would be invisible to the very user who made it.
      */
     @AuraEnabled
     public static CreateApplicationResponse createNewApplication() {
         try {
             Application__c newApp = new Application__c();
             newApp.RecordTypeId = Schema.SObjectType.Application__c.getRecordTypeInfosByDeveloperName().get('Application').getRecordTypeId();
+
+            PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+            if (ctx.isPortalUser && ctx.contactId != null) {
+                newApp.Sales_Rep__c = ctx.contactId;
+            }
             
             insert newApp;
             

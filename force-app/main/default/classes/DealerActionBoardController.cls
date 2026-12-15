@@ -1,3 +1,14 @@
+/**
+ * Dealer portal "action board" (unpaid applications).
+ *
+ * Deliberately `without sharing`: Notice__c, Dealer_Notice_Assignment__c,
+ * Invoice__c and Application_Package__c are all External-Sharing=Private with no
+ * share rows for portal users, so a sharing-enforced run would silently drop
+ * notices and invoice data. Access is enforced explicitly instead: every query is
+ * pinned to the running user's dealership, and rep-attributed users are further
+ * pinned to their own Sales_Rep__c work (a Dealer Principal sees the whole
+ * dealership). PortalApplicationAccess owns that rule.
+ */
 public without sharing class DealerActionBoardController {
 
     /** Suffix the invoice uses to mark a package option line. */
@@ -157,6 +168,50 @@ public without sharing class DealerActionBoardController {
 
         Id dealerAccountId = contacts[0].AccountId;
 
+        // Sales-rep attribution: a portal user sees the unpaid work that is
+        // theirs, unless they are a Dealer Principal - who sees the whole
+        // dealership. Records created before Sales_Rep__c was populated stay
+        // with whoever owns them, so nobody's existing work disappears.
+        // PortalApplicationAccess owns the role rule; ask it rather than
+        // re-deriving Portal_Roles__c here.
+        Id myContactId = users[0].ContactId;
+        Id myUserId = userId;
+        Boolean seesWholeDealership = PortalApplicationAccess.hasRole('Dealer Principal');
+
+        // Portal_Roles__c is a multi-select, so it can neither live in a sharing
+        // rule nor in a SOQL scope clause. Resolve the visible Id set first,
+        // then let the detailed query filter on it - one rule, two queries.
+        Set<Id> visibleAppIds = new Set<Id>();
+        if (seesWholeDealership) {
+            for (Application__c app : [
+                SELECT Id
+                FROM Application__c
+                WHERE Dealer_Name__c = :dealerAccountId
+                  AND Application_Status__c = 'Submitted'
+                  AND (Payment_Status__c = null OR Payment_Status__c != 'Paid')
+                LIMIT 200
+            ]) {
+                visibleAppIds.add(app.Id);
+            }
+        } else {
+            for (Application__c app : [
+                SELECT Id
+                FROM Application__c
+                WHERE Dealer_Name__c = :dealerAccountId
+                  AND (Sales_Rep__c = :myContactId
+                       OR (Sales_Rep__c = null AND OwnerId = :myUserId))
+                  AND Application_Status__c = 'Submitted'
+                  AND (Payment_Status__c = null OR Payment_Status__c != 'Paid')
+                LIMIT 200
+            ]) {
+                visibleAppIds.add(app.Id);
+            }
+        }
+
+        if (visibleAppIds.isEmpty()) {
+            return new List<UnpaidApplicationRow>();
+        }
+
         List<Application__c> apps = [
             SELECT Id, Name, CreatedDate,
                    Customer_Name__r.Name, Customer_Name__r.Phone,
@@ -177,7 +232,7 @@ public without sharing class DealerActionBoardController {
                     FROM Invoice__r
                     ORDER BY CreatedDate DESC)
             FROM Application__c
-            WHERE Dealer_Name__c = :dealerAccountId
+            WHERE Id IN :visibleAppIds
               AND Application_Status__c = 'Submitted'
               AND (Payment_Status__c = null OR Payment_Status__c != 'Paid')
             ORDER BY CreatedDate DESC
