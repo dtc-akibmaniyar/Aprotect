@@ -1,0 +1,449 @@
+:host {
+    --font-family-primary: Arial, Helvetica, sans-serif;
+    --color-ink: #1a1a1a;
+    --color-muted: #666666;
+    --color-line: #d0d0d0;
+    --color-brand: rgb(50, 89, 122);
+    --color-brand-soft: #eef3f7;
+    --color-granted: #1e7e34;
+    --color-granted-bg: #e6f4ea;
+    --color-missing: #b3261e;
+    --color-missing-bg: #fdecea;
+    --color-neutral: #5a5a5a;
+    --color-neutral-bg: #f1f1f1;
+    display: block;
+}
+
+.my-access-container {
+    background-color: #fff;
+    padding: 20px 24px 32px 24px;
+    font-family: var(--font-family-primary);
+    color: var(--color-ink);
+    box-sizing: border-box;
+}
+
+.page-header {
+    margin-bottom: 16px;
+}
+
+.page-title {
+    font-size: 1.4rem;
+    font-weight: 700;
+    margin: 0 0 4px 0;
+    color: var(--color-ink);
+    letter-spacing: 0.2px;
+}
+
+.page-subtitle {
+    font-size: 0.85rem;
+    color: var(--color-muted);
+    margin: 0;
+    line-height: 1.4;
+}
+
+.state-box {
+    border: 1px solid var(--color-line);
+    padding: 18px;
+    font-size: 0.85rem;
+    color: var(--color-muted);
+    background: #fafafa;
+}
+
+.error-box {
+    border-left: 4px solid var(--color-missing);
+    color: var(--color-missing);
+    background: var(--color-missing-bg);
+    margin-bottom: 16px;
+}
+
+.state-title {
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+
+.state-detail {
+    color: var(--color-ink);
+    font-size: 0.8rem;
+}
+
+/* Access banner */
+.access-banner {
+    border: 1px solid var(--color-line);
+    border-left: 5px solid var(--color-brand);
+    background: var(--color-brand-soft);
+    padding: 14px 16px;
+    margin-bottom: 18px;
+}
+
+.access-banner.denied {
+    border-left-color: var(--color-missing);
+    background: var(--color-missing-bg);
+}
+
+.access-banner.neutral {
+    border-left-color: var(--color-neutral);
+    background: var(--color-neutral-bg);
+}
+
+.banner-headline {
+    font-size: 1rem;
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+
+.banner-detail {
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: #333;
+}
+
+/* Section cards */
+.section-card {
+    border: 1px solid var(--color-line);
+    margin-bottom: 16px;
+    background: #fff;
+}
+
+.section-title {
+    margin: 0;
+    padding: 10px 14px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #fff;
+    background-color: var(--color-brand);
+}
+
+.section-help {
+    margin: 0;
+    padding: 10px 14px 0 14px;
+    font-size: 0.8rem;
+    color: var(--color-muted);
+    line-height: 1.4;
+}
+
+.sub-title {
+    margin: 16px 0 8px 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #444;
+}
+
+/* Identity grid */
+.detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    padding: 12px 14px 4px 14px;
+}
+
+.detail-item {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 12px 8px 0;
+    border-bottom: 1px solid #efefef;
+    min-width: 0;
+}
+
+.detail-label {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--color-muted);
+    margin-bottom: 2px;
+}
+
+.detail-value {
+    font-size: 0.85rem;
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+}
+
+.chip-block {
+    padding: 8px 14px 14px 14px;
+}
+
+.chip-block-label {
+    display: block;
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--color-muted);
+    margin-bottom: 6px;
+}
+
+.chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.feature-chip {
+    display: inline-block;
+    padding: 4px 10px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--color-brand);
+    background: var(--color-brand-soft);
+    border: 1px solid #c9d7e2;
+}
+
+.empty-inline {
+    font-size: 0.8rem;
+    color: var(--color-muted);
+}
+
+/* Location / coverage lists */
+.card-list {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.location-card,
+.coverage-card {
+    border: 1px solid #e2e2e2;
+    padding: 10px 12px;
+    background: #fcfcfc;
+}
+
+.location-card.primary {
+    border-left: 4px solid var(--color-brand);
+    background: #f8fbfd;
+}
+
+.location-head,
+.coverage-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+}
+
+.location-name,
+.coverage-type {
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.location-line,
+.coverage-line,
+.location-address {
+    font-size: 0.8rem;
+    color: #444;
+    line-height: 1.4;
+}
+
+.location-address {
+    color: var(--color-muted);
+    margin-top: 2px;
+}
+
+.loc-badge,
+.cov-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    border: 1px solid transparent;
+}
+
+.loc-badge.primary {
+    color: #fff;
+    background: var(--color-brand);
+}
+
+.loc-badge.inactive,
+.cov-badge.inactive {
+    color: var(--color-missing);
+    background: var(--color-missing-bg);
+    border-color: #f3c4be;
+}
+
+.cov-badge.active {
+    color: var(--color-granted);
+    background: var(--color-granted-bg);
+    border-color: #b9e0c4;
+}
+
+.loc-status {
+    margin-left: auto;
+    font-size: 0.72rem;
+    color: var(--color-muted);
+}
+
+.coverage-block {
+    padding: 0 14px 14px 14px;
+}
+
+.empty-note {
+    padding: 14px;
+    font-size: 0.82rem;
+    color: var(--color-muted);
+    font-style: italic;
+}
+
+/* Roles */
+.role-card {
+    border: 1px solid #e2e2e2;
+    padding: 10px 12px;
+    background: #fcfcfc;
+}
+
+.role-value {
+    font-size: 0.9rem;
+    font-weight: 700;
+    margin-bottom: 3px;
+}
+
+.role-meaning {
+    font-size: 0.8rem;
+    color: #444;
+    line-height: 1.4;
+}
+
+/* Permission checks */
+.check-list {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.check-row {
+    border: 1px solid #e2e2e2;
+    padding: 10px 12px;
+    background: #fcfcfc;
+}
+
+.check-label-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+}
+
+.check-label {
+    font-size: 0.88rem;
+    font-weight: 700;
+}
+
+.check-badge {
+    display: inline-block;
+    padding: 2px 9px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+}
+
+.check-badge.granted {
+    color: var(--color-granted);
+    background: var(--color-granted-bg);
+    border-color: #b9e0c4;
+}
+
+.check-badge.missing {
+    color: var(--color-missing);
+    background: var(--color-missing-bg);
+    border-color: #f3c4be;
+}
+
+.check-badge.bypassed {
+    color: var(--color-neutral);
+    background: var(--color-neutral-bg);
+    border-color: #d6d6d6;
+}
+
+.check-description {
+    font-size: 0.78rem;
+    color: #444;
+    line-height: 1.4;
+}
+
+.check-detail {
+    font-size: 0.76rem;
+    color: var(--color-muted);
+    line-height: 1.4;
+    margin-top: 2px;
+}
+
+.check-source {
+    font-size: 0.68rem;
+    color: #8a8a8a;
+    margin-top: 4px;
+    letter-spacing: 0.2px;
+}
+
+/* Record scope */
+.scope-card {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 16px 14px;
+}
+
+.scope-card.denied .scope-number {
+    border-color: var(--color-missing);
+    color: var(--color-missing);
+    background: var(--color-missing-bg);
+}
+
+.scope-number {
+    flex: 0 0 auto;
+    min-width: 84px;
+    height: 84px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2rem;
+    font-weight: 700;
+    color: var(--color-brand);
+    background: var(--color-brand-soft);
+    border: 2px solid var(--color-brand);
+    box-sizing: border-box;
+}
+
+.scope-body {
+    min-width: 0;
+}
+
+.scope-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--color-muted);
+    margin-bottom: 2px;
+}
+
+.scope-value {
+    font-size: 0.95rem;
+    font-weight: 700;
+    margin-bottom: 3px;
+}
+
+.scope-description {
+    font-size: 0.8rem;
+    color: #444;
+    line-height: 1.4;
+}
+
+@media (max-width: 600px) {
+    .detail-grid {
+        grid-template-columns: 1fr;
+    }
+    .scope-card {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
