@@ -1,64 +1,85 @@
 <template>
-    <div class="my-access-container">
+    <div class="my-access">
         <template if:true={isLoading}>
-            <div class="state-box">Loading your access…</div>
+            <div class="state-box" role="status">Loading your access…</div>
         </template>
 
         <template if:true={error}>
-            <div class="state-box error-box">
+            <div class="state-box error-box" role="alert">
                 <div class="state-title">Could not load your access</div>
                 <div class="state-detail">{error}</div>
             </div>
         </template>
 
         <template if:true={hasData}>
+            <header class="page-head">
+                <div class="page-head-text">
+                    <h2 class="page-title">My access</h2>
+                    <p class="page-subtitle">What you can see and change in the dealer portal.</p>
+                </div>
+                <div class="identity">
+                    <span class="avatar" aria-hidden="true">{identityInitials}</span>
+                    <div class="identity-body">
+                        <div class="identity-name">{identityName}</div>
+                        <div class="identity-meta">{identityMeta}</div>
+                    </div>
+                </div>
+            </header>
+
             <div class={accessBannerClass}>
-                <div class="banner-headline">{data.accessHeadline}</div>
-                <div class="banner-detail">{data.accessDetail}</div>
+                <span class="banner-icon" aria-hidden="true">
+                    <lightning-icon icon-name={accessIcon} size="small" variant="inverse"></lightning-icon>
+                </span>
+                <div class="banner-text">
+                    <div class="banner-headline">{data.accessHeadline}</div>
+                    <div class="banner-detail">{data.accessDetail}</div>
+                </div>
             </div>
 
-            <!-- Location & coverage -->
-            <section class="section-card">
-                <div class="section-head">
-                    <h3 class="section-title">Dealer location &amp; coverage</h3>
-                    <span class="info-wrap" tabindex="0" title="The dealer locations mapped to you and the coverage your dealership holds for each site." aria-label="About dealer location and coverage">
-                        <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
+            <!-- Dealer location & coverage -->
+            <section class="card">
+                <div class="card-head">
+                    <h3 class="card-title">
+                        <span class="card-icon" aria-hidden="true">
+                            <lightning-icon icon-name="utility:location" size="x-small"></lightning-icon>
+                        </span>
+                        Dealer location &amp; coverage
+                    </h3>
+                    <span class="info-wrap" tabindex="0" aria-label="About dealer location and coverage">
+                        <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
                         <span class="info-tooltip" role="tooltip">The dealer locations mapped to you and the coverage your dealership holds for each site.</span>
                     </span>
                 </div>
                 <template if:true={hasLocationCoverageRows}>
-                    <div class="card-list">
+                    <div class="lc-list">
                         <template for:each={locationCoverageRows} for:item="row">
-                            <div class={row.rowClass} key={row.key}>
-                                <div class="combo-location">
-                                    <div class="location-head">
-                                        <span class="location-name">{row.name}</span>
+                            <article class={row.rowClass} key={row.key}>
+                                <div class="lc-main">
+                                    <div class="lc-head">
+                                        <span class="lc-name">{row.name}</span>
                                         <template if:true={row.isPrimary}>
-                                            <span class="loc-badge primary">Primary</span>
+                                            <span class="pill pill-brand">Primary</span>
                                         </template>
                                         <template if:true={row.isUnmapped}>
-                                            <span class="loc-badge dealer-level">Dealer-level</span>
+                                            <span class="pill pill-neutral">Dealer-level</span>
                                         </template>
-                                        <template if:false={row.isActive}>
-                                            <span class="loc-badge inactive">Inactive</span>
-                                        </template>
-                                        <template if:true={row.status}>
-                                            <span class="loc-status">{row.status}</span>
+                                        <template if:true={row.showStatus}>
+                                            <span class={row.statusClass}>{row.statusLabel}</span>
                                         </template>
                                     </div>
-                                    <div class="location-line">{row.summary}</div>
+                                    <div class="lc-meta">{row.summary}</div>
                                     <template if:true={row.address}>
-                                        <div class="location-address">{row.address}</div>
+                                        <div class="lc-meta lc-address">{row.address}</div>
                                     </template>
                                     <template if:true={row.unmappedNote}>
-                                        <div class="coverage-note">{row.unmappedNote}</div>
+                                        <div class="lc-note">{row.unmappedNote}</div>
                                     </template>
                                 </div>
-                                <div class="combo-coverage">
+                                <div class="lc-coverage">
                                     <template if:true={row.hasCoverage}>
                                         <template for:each={row.coverage} for:item="cov">
-                                            <div class="cov-line" key={cov.key}>
-                                                <span class="cov-type-pill">{cov.coverageType}</span>
+                                            <div class="cov-row" key={cov.key}>
+                                                <span class="pill pill-outline">{cov.coverageType}</span>
                                                 <span class={cov.badgeClass}>{cov.activeText}</span>
                                                 <template if:true={cov.windowText}>
                                                     <span class="cov-window">{cov.windowText}</span>
@@ -67,10 +88,10 @@
                                         </template>
                                     </template>
                                     <template if:false={row.hasCoverage}>
-                                        <span class="no-coverage">No coverage</span>
+                                        <span class="lc-nocov">No coverage</span>
                                     </template>
                                 </div>
-                            </div>
+                            </article>
                         </template>
                     </div>
                 </template>
@@ -79,23 +100,25 @@
                 </template>
             </section>
 
-            <!-- Permission checks -->
-            <section class="section-card">
-                <div class="section-head">
-                    <h3 class="section-title">Access checks</h3>
-                    <span class="info-wrap" tabindex="0" title="The portal capabilities checked against your contact's Features — ticked means the feature is granted to you." aria-label="About access checks">
-                        <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
+            <!-- Access checks -->
+            <section class="card">
+                <div class="card-head">
+                    <h3 class="card-title">
+                        <span class="card-icon" aria-hidden="true">
+                            <lightning-icon icon-name="utility:check" size="x-small"></lightning-icon>
+                        </span>
+                        Access checks
+                    </h3>
+                    <span class="info-wrap" tabindex="0" aria-label="About access checks">
+                        <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
                         <span class="info-tooltip" role="tooltip">The portal capabilities checked against your contact's Features — ticked means the feature is granted to you.</span>
                     </span>
                 </div>
                 <template if:true={canEditFeatures}>
-                    <p class="section-help">As Dealer Principal you can tick or untick each access check. Changes are saved to your contact Features immediately.</p>
-                </template>
-                <template if:false={canEditFeatures}>
-                    <p class="section-help">The capabilities the portal enforces, checked against your contact Features only. No permission-set membership is used.</p>
+                    <p class="card-hint">Tick or untick an item to change access — each change saves on its own.</p>
                 </template>
                 <template if:true={toggleError}>
-                    <div class="check-error">{toggleError}</div>
+                    <div class="alert-inline" role="alert">{toggleError}</div>
                 </template>
                 <div class="check-list">
                     <template for:each={checks} for:item="check">
@@ -112,9 +135,15 @@
                                 </lightning-input>
                             </div>
                             <div class="check-main">
-                                <div class="check-label-line">
+                                <div class="check-top">
                                     <span class="check-label">{check.label}</span>
                                     <span class={check.badgeClass}>{check.statusLabel}</span>
+                                    <template if:true={check.saving}>
+                                        <span class="mini-state">Saving…</span>
+                                    </template>
+                                    <template if:true={check.saved}>
+                                        <span class="mini-state saved">Saved</span>
+                                    </template>
                                 </div>
                                 <div class="check-description">{check.description}</div>
                                 <div class="check-detail">{check.detail}</div>
@@ -125,69 +154,208 @@
                 </div>
             </section>
 
-            <!-- Dealer portal users (Dealer Principal only) -->
+            <!-- Dealer locations (Dealer Principal only) -->
             <template if:true={canManageTeam}>
-                <section class="section-card">
-                    <div class="section-head">
-                        <h3 class="section-title">Dealer portal users</h3>
-                        <span class="info-wrap" tabindex="0" title="Other contacts under your dealer account with an active portal user. As Dealer Principal you can assign portal roles and permissions to them." aria-label="About dealer portal users">
-                            <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
-                            <span class="info-tooltip" role="tooltip">Other contacts under your dealer account with an active portal user. As Dealer Principal you can assign portal roles and permissions to them.</span>
+                <section class="card">
+                    <div class="card-head">
+                        <h3 class="card-title">
+                            <span class="card-icon" aria-hidden="true">
+                                <lightning-icon icon-name="utility:company" size="x-small"></lightning-icon>
+                            </span>
+                            Dealer locations
+                        </h3>
+                        <span class="info-wrap" tabindex="0" aria-label="About dealer locations">
+                            <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
+                            <span class="info-tooltip" role="tooltip">Every location under your dealer account. New locations are available to assign to portal users straight away.</span>
                         </span>
                     </div>
-                    <p class="section-help">Only contacts under your dealer account with an active portal user are listed. Tick or untick a role or permission to save it to that contact immediately.</p>
+
+                    <template if:true={hasDealerLocations}>
+                        <div class="loc-list">
+                            <template for:each={dealerLocations} for:item="loc">
+                                <div class="loc-row" key={loc.locationId}>
+                                    <div class="loc-main">
+                                        <span class="loc-name">{loc.name}</span>
+                                        <template if:true={loc.siteCode}>
+                                            <span class="code-pill">{loc.siteCode}</span>
+                                        </template>
+                                        <template if:true={loc.showStatus}>
+                                            <span class={loc.statusClass}>{loc.statusLabel}</span>
+                                        </template>
+                                    </div>
+                                    <div class="loc-meta">{loc.meta}</div>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                    <template if:false={hasDealerLocations}>
+                        <div class="empty-note">No locations are configured under your dealer account yet.</div>
+                    </template>
+
+                    <template if:true={showLocationForm}>
+                        <div class="loc-panel" role="group" aria-label="Add a location">
+                            <div class="loc-panel-head">
+                                <div class="loc-panel-title">New location</div>
+                                <lightning-button-icon
+                                    icon-name="utility:close"
+                                    alternative-text="Close add location form"
+                                    size="small"
+                                    onclick={handleCloseLocationForm}
+                                    disabled={locationSaving}>
+                                </lightning-button-icon>
+                            </div>
+                            <template if:true={locationFormError}>
+                                <div class="alert-inline" role="alert">{locationFormError}</div>
+                            </template>
+
+                            <div class="form-group-title">Basics</div>
+                            <div class="form-grid">
+                                <div class="field">
+                                    <lightning-input label="Location name" required data-field="name" value={locationForm.name} onchange={handleLocationFieldChange}></lightning-input>
+                                    <template if:true={nameError}>
+                                        <div class="field-error" role="alert">{nameError}</div>
+                                    </template>
+                                </div>
+                                <div class="field">
+                                    <lightning-input label="Site code" required data-field="siteCode" value={locationForm.siteCode} onchange={handleLocationFieldChange}></lightning-input>
+                                    <template if:true={siteCodeError}>
+                                        <div class="field-error" role="alert">{siteCodeError}</div>
+                                    </template>
+                                </div>
+                                <lightning-combobox label="Location status" data-field="locationStatus" value={locationForm.locationStatus} options={locationStatusOptions} onchange={handleLocationFieldChange}></lightning-combobox>
+                                <lightning-combobox label="Coverage type" data-field="coverageType" value={locationForm.coverageType} options={coverageTypeOptions} onchange={handleLocationFieldChange}></lightning-combobox>
+                                <lightning-input type="date" label="Active from" data-field="activeFrom" value={locationForm.activeFrom} onchange={handleLocationFieldChange}></lightning-input>
+                            </div>
+
+                            <div class="form-group-title">Address</div>
+                            <div class="form-grid">
+                                <div class="form-span-2">
+                                    <lightning-input label="Street" data-field="street" value={locationForm.street} onchange={handleLocationFieldChange}></lightning-input>
+                                </div>
+                                <lightning-input label="City" data-field="city" value={locationForm.city} onchange={handleLocationFieldChange}></lightning-input>
+                                <lightning-combobox label="Province" data-field="province" value={locationForm.province} options={provinceOptions} onchange={handleLocationFieldChange}></lightning-combobox>
+                                <lightning-input label="Postal code" max-length="7" data-field="postalCode" value={locationForm.postalCode} onchange={handleLocationFieldChange}></lightning-input>
+                            </div>
+
+                            <div class="panel-actions">
+                                <lightning-button label={locationSaveLabel} variant="brand" onclick={handleCreateLocation} disabled={locationSaving}></lightning-button>
+                                <lightning-button label="Cancel" onclick={handleCloseLocationForm} disabled={locationSaving}></lightning-button>
+                            </div>
+                        </div>
+                    </template>
+                    <template if:false={showLocationForm}>
+                        <div class="card-foot">
+                            <lightning-button label="Add a location" variant="brand" icon-name="utility:add" onclick={handleOpenLocationForm}></lightning-button>
+                        </div>
+                    </template>
+                </section>
+
+                <!-- Dealer portal users (Dealer Principal only) -->
+                <section class="card">
+                    <div class="card-head">
+                        <h3 class="card-title">
+                            <span class="card-icon" aria-hidden="true">
+                                <lightning-icon icon-name="utility:people" size="x-small"></lightning-icon>
+                            </span>
+                            Dealer portal users
+                        </h3>
+                        <span class="info-wrap" tabindex="0" aria-label="About dealer portal users">
+                            <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
+                            <span class="info-tooltip" role="tooltip">Other contacts under your dealer account with an active portal user. You can assign portal roles, permissions and locations.</span>
+                        </span>
+                    </div>
                     <template if:true={teamError}>
-                        <div class="check-error">{teamError}</div>
+                        <div class="alert-inline" role="alert">{teamError}</div>
                     </template>
                     <template if:true={teamLoading}>
-                        <div class="team-state">Loading dealer portal users…</div>
+                        <div class="empty-note">Loading portal users…</div>
                     </template>
                     <template if:false={teamLoading}>
                         <template if:true={hasTeamMembers}>
-                            <div class="team-list">
+                            <div class="member-list">
                                 <template for:each={teamMembers} for:item="member">
-                                    <div class="team-row" key={member.contactId}>
-                                        <div class="team-head">
-                                            <span class="team-name">{member.name}</span>
-                                            <template if:true={member.saving}>
-                                                <span class="team-saving">Saving…</span>
+                                    <div class="member" key={member.contactId}>
+                                        <div class="member-head">
+                                            <span class="avatar avatar-sm" aria-hidden="true">{member.initials}</span>
+                                            <div class="member-id">
+                                                <div class="member-name-line">
+                                                    <span class="member-name">{member.name}</span>
+                                                    <template if:true={member.saving}>
+                                                        <span class="mini-state">Saving…</span>
+                                                    </template>
+                                                    <template if:true={member.saved}>
+                                                        <span class="mini-state saved">Saved</span>
+                                                    </template>
+                                                </div>
+                                                <div class="member-meta">{member.meta}</div>
+                                            </div>
+                                            <button class="toggle-btn" type="button" aria-expanded={member.expandedAttr} data-contact={member.contactId} onclick={handleTeamExpand}>
+                                                <span>{member.toggleLabel}</span>
+                                                <lightning-icon icon-name={member.toggleIcon} size="xx-small"></lightning-icon>
+                                            </button>
+                                        </div>
+                                        <div class="chip-row">
+                                            <template for:each={member.summaryChips} for:item="chip">
+                                                <span class={chip.cls} key={chip.key}>{chip.label}</span>
                                             </template>
-                                            <div class="team-meta">{member.meta}</div>
                                         </div>
-                                        <div class="team-columns">
-                                            <div class="team-col">
-                                                <div class="team-col-title">Portal roles</div>
-                                                <template for:each={member.roleOptions} for:item="opt">
-                                                    <lightning-input
-                                                        key={opt.id}
-                                                        type="checkbox"
-                                                        label={opt.label}
-                                                        checked={opt.checked}
-                                                        disabled={opt.disabled}
-                                                        data-contact={member.contactId}
-                                                        data-kind="role"
-                                                        data-value={opt.value}
-                                                        onchange={handleTeamToggle}>
-                                                    </lightning-input>
-                                                </template>
+                                        <template if:true={member.expanded}>
+                                            <div class="member-panel">
+                                                <div class="member-group">
+                                                    <div class="group-title">Portal roles</div>
+                                                    <template for:each={member.roleOptions} for:item="opt">
+                                                        <lightning-input
+                                                            key={opt.id}
+                                                            type="checkbox"
+                                                            label={opt.label}
+                                                            checked={opt.checked}
+                                                            disabled={opt.disabled}
+                                                            data-contact={member.contactId}
+                                                            data-kind="role"
+                                                            data-value={opt.value}
+                                                            onchange={handleTeamToggle}>
+                                                        </lightning-input>
+                                                    </template>
+                                                </div>
+                                                <div class="member-group">
+                                                    <div class="group-title">Permissions</div>
+                                                    <template for:each={member.featureOptions} for:item="fopt">
+                                                        <lightning-input
+                                                            key={fopt.id}
+                                                            type="checkbox"
+                                                            label={fopt.label}
+                                                            checked={fopt.checked}
+                                                            disabled={fopt.disabled}
+                                                            data-contact={member.contactId}
+                                                            data-kind="feature"
+                                                            data-key={fopt.featureKey}
+                                                            onchange={handleTeamToggle}>
+                                                        </lightning-input>
+                                                    </template>
+                                                </div>
+                                                <div class="member-group">
+                                                    <div class="group-title">Locations</div>
+                                                    <template if:true={member.hasLocationOptions}>
+                                                        <template for:each={member.locationOptions} for:item="lopt">
+                                                            <lightning-input
+                                                                key={lopt.id}
+                                                                type="checkbox"
+                                                                label={lopt.label}
+                                                                checked={lopt.checked}
+                                                                disabled={lopt.disabled}
+                                                                data-contact={member.contactId}
+                                                                data-kind="location"
+                                                                data-value={lopt.value}
+                                                                onchange={handleTeamToggle}>
+                                                            </lightning-input>
+                                                        </template>
+                                                    </template>
+                                                    <template if:false={member.hasLocationOptions}>
+                                                        <div class="group-empty">No locations available.</div>
+                                                    </template>
+                                                </div>
                                             </div>
-                                            <div class="team-col">
-                                                <div class="team-col-title">Permissions</div>
-                                                <template for:each={member.featureOptions} for:item="fopt">
-                                                    <lightning-input
-                                                        key={fopt.id}
-                                                        type="checkbox"
-                                                        label={fopt.label}
-                                                        checked={fopt.checked}
-                                                        disabled={fopt.disabled}
-                                                        data-contact={member.contactId}
-                                                        data-kind="feature"
-                                                        data-key={fopt.featureKey}
-                                                        onchange={handleTeamToggle}>
-                                                    </lightning-input>
-                                                </template>
-                                            </div>
-                                        </div>
+                                        </template>
                                     </div>
                                 </template>
                             </div>
@@ -199,19 +367,24 @@
                 </section>
             </template>
 
-            <!-- Effective record scope -->
-            <section class="section-card">
-                <div class="section-head">
-                    <h3 class="section-title">Record scope</h3>
-                    <span class="info-wrap" tabindex="0" title="How many applications the portal currently lets you see, using the same rule as the applications list." aria-label="About record scope">
-                        <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
+            <!-- Record scope -->
+            <section class="card">
+                <div class="card-head">
+                    <h3 class="card-title">
+                        <span class="card-icon" aria-hidden="true">
+                            <lightning-icon icon-name="utility:table" size="x-small"></lightning-icon>
+                        </span>
+                        Record scope
+                    </h3>
+                    <span class="info-wrap" tabindex="0" aria-label="About record scope">
+                        <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
                         <span class="info-tooltip" role="tooltip">How many applications the portal currently lets you see, using the same rule as the applications list.</span>
                     </span>
                 </div>
                 <div class={scopeClass}>
                     <div class="scope-number">{scopeNumber}</div>
                     <div class="scope-body">
-                        <div class="scope-label">Applications you can currently see</div>
+                        <div class="scope-label">Applications you can see</div>
                         <div class="scope-value">{data.scope.label}</div>
                         <div class="scope-description">{data.scope.description}</div>
                     </div>

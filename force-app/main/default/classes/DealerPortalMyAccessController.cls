@@ -58,6 +58,21 @@ public with sharing class DealerPortalMyAccessController {
         'can-cancel-application'
     };
 
+    /** Exact Dealer_Location__c.Province__c picklist values. */
+    private static final List<String> PROVINCE_VALUES = new List<String>{
+        'ON', 'QC', 'BC', 'AB', 'MB', 'SK', 'NS', 'NB', 'NL', 'PE', 'YT', 'NT', 'NU'
+    };
+
+    /** Exact Dealer_Location__c.Location_Status__c picklist values. */
+    private static final List<String> LOCATION_STATUS_VALUES = new List<String>{
+        'Active', 'Inactive', 'Pending Verification'
+    };
+
+    /** Exact Dealer_Coverage__c.Coverage_Type__c picklist values. */
+    private static final List<String> COVERAGE_TYPE_VALUES = new List<String>{
+        'Exclusive', 'Shared', 'Referral'
+    };
+
     // ---------------------------------------------------------------- DTOs
 
     public class MyAccessResult {
@@ -95,6 +110,7 @@ public with sharing class DealerPortalMyAccessController {
     }
 
     public class LocationInfo {
+        @AuraEnabled public String locationId;
         @AuraEnabled public String name;
         @AuraEnabled public String siteCode;
         @AuraEnabled public String city;
@@ -141,6 +157,10 @@ public with sharing class DealerPortalMyAccessController {
         @AuraEnabled public List<TeamMemberInfo> members;
         @AuraEnabled public List<OptionInfo> roleOptions;
         @AuraEnabled public List<FeatureOptionInfo> featureOptions;
+        @AuraEnabled public List<LocationOptionInfo> locations;
+        @AuraEnabled public List<OptionInfo> provinceOptions;
+        @AuraEnabled public List<OptionInfo> locationStatusOptions;
+        @AuraEnabled public List<OptionInfo> coverageTypeOptions;
     }
 
     public class TeamMemberInfo {
@@ -152,6 +172,18 @@ public with sharing class DealerPortalMyAccessController {
         @AuraEnabled public List<String> roles;
         @AuraEnabled public List<String> features;
         @AuraEnabled public List<String> featureKeys;
+        @AuraEnabled public List<String> locationIds;
+    }
+
+    public class LocationOptionInfo {
+        @AuraEnabled public String locationId;
+        @AuraEnabled public String name;
+        @AuraEnabled public String siteCode;
+        @AuraEnabled public String city;
+        @AuraEnabled public String province;
+        @AuraEnabled public String status;
+        @AuraEnabled public String coverageType;
+        @AuraEnabled public Boolean isActive;
     }
 
     public class OptionInfo {
@@ -373,11 +405,17 @@ public with sharing class DealerPortalMyAccessController {
         TeamDirectory dir = new TeamDirectory();
         dir.roleOptions = buildRoleOptions();
         dir.featureOptions = buildFeatureOptions();
+        dir.provinceOptions = buildOptions(PROVINCE_VALUES);
+        dir.locationStatusOptions = buildOptions(LOCATION_STATUS_VALUES);
+        dir.coverageTypeOptions = buildOptions(COVERAGE_TYPE_VALUES);
         dir.members = new List<TeamMemberInfo>();
 
         if (ctx.accountId == null || ctx.contactId == null) {
+            dir.locations = new List<LocationOptionInfo>();
             return dir;
         }
+
+        dir.locations = buildDealerLocations(ctx.accountId);
 
         List<Contact> contacts =
             DealerPortalMyAccessData.getAccountContacts(ctx.accountId, ctx.contactId);
@@ -387,6 +425,8 @@ public with sharing class DealerPortalMyAccessController {
         }
         Map<Id, User> portalUsers =
             DealerPortalMyAccessData.getActivePortalUsersByContact(contactIds);
+        Map<Id, List<String>> locationIdsByContact =
+            DealerPortalMyAccessData.getContactLocationIds(contactIds);
 
         for (Contact c : contacts) {
             if (!portalUsers.containsKey(c.Id)) {
@@ -402,9 +442,59 @@ public with sharing class DealerPortalMyAccessController {
             m.roles = splitMultiValue(c.Portal_Roles__c);
             m.features = splitMultiValue(c.Features__c);
             m.featureKeys = featureKeysFor(c.Features__c);
+            m.locationIds = locationIdsByContact.containsKey(c.Id)
+                ? locationIdsByContact.get(c.Id)
+                : new List<String>();
             dir.members.add(m);
         }
         return dir;
+    }
+
+    /**
+     * The locations available to the running Dealer Principal's dealer account:
+     * every Dealer_Location__c that has a Dealer_Coverage__c row for that
+     * account, de-duplicated by location and ordered by name.
+     */
+    @TestVisible
+    private static List<LocationOptionInfo> buildDealerLocations(Id dealerAccountId) {
+        List<LocationOptionInfo> options = new List<LocationOptionInfo>();
+        if (dealerAccountId == null) {
+            return options;
+        }
+        Map<Id, Dealer_Coverage__c> byLocationId = new Map<Id, Dealer_Coverage__c>();
+        for (Dealer_Coverage__c dc : DealerPortalMyAccessData.getDealerCoverage(dealerAccountId)) {
+            if (dc.Location__c == null) {
+                continue;
+            }
+            // Prefer an active coverage row when a location has several.
+            Dealer_Coverage__c existing = byLocationId.get(dc.Location__c);
+            if (existing == null || (dc.Is_Active__c == true && existing.Is_Active__c != true)) {
+                byLocationId.put(dc.Location__c, dc);
+            }
+        }
+        List<String> order = new List<String>();
+        Map<String, LocationOptionInfo> byName = new Map<String, LocationOptionInfo>();
+        for (Dealer_Coverage__c dc : byLocationId.values()) {
+            LocationOptionInfo o = new LocationOptionInfo();
+            o.locationId = dc.Location__c;
+            o.name = dc.Location__r != null ? dc.Location__r.Name : dc.Name;
+            if (dc.Location__r != null) {
+                o.siteCode = dc.Location__r.Site_Code__c;
+                o.city = dc.Location__r.City__c;
+                o.province = dc.Location__r.Province__c;
+                o.status = dc.Location__r.Location_Status__c;
+            }
+            o.coverageType = dc.Coverage_Type__c;
+            o.isActive = dc.Is_Active__c == true;
+            String sortKey = (o.name == null ? '' : o.name.toLowerCase()) + '|' + o.locationId;
+            order.add(sortKey);
+            byName.put(sortKey, o);
+        }
+        order.sort();
+        for (String sortKey : order) {
+            options.add(byName.get(sortKey));
+        }
+        return options;
     }
 
     /**
@@ -476,6 +566,164 @@ public with sharing class DealerPortalMyAccessController {
             return;
         }
         DealerPortalMyAccessData.updateContactFeatures(contactId, updatedFeatures);
+    }
+
+    // ------------------------------------------- dealer locations & mapping
+
+    /**
+     * Creates a new Dealer_Location__c for the running Dealer Principal's
+     * dealer account and links it to that account with a Dealer_Coverage__c
+     * row, so it immediately becomes one of the dealer's available locations.
+     *
+     * Re-verifies the Dealer Principal role server-side and validates every
+     * value against the org's picklists and field lengths. Returns the
+     * refreshed team directory (which carries the available location list).
+     */
+    @AuraEnabled(cacheable=false)
+    public static TeamDirectory createDealerLocation(
+            String name, String siteCode, String street, String city,
+            String province, String postalCode, String locationStatus,
+            String coverageType, String activeFrom) {
+        try {
+            applyCreateLocation(name, siteCode, street, city, province, postalCode,
+                locationStatus, coverageType, activeFrom);
+            return buildDealerTeam();
+        } catch (AuraHandledException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AuraHandledException('Unable to create the dealer location: ' + e.getMessage());
+        }
+    }
+
+    private static void applyCreateLocation(
+            String name, String siteCode, String street, String city,
+            String province, String postalCode, String locationStatus,
+            String coverageType, String activeFrom) {
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        requireDealerPrincipal(ctx, 'create dealer locations');
+
+        String cleanName = requiredText(name, 'Location name', 80);
+        String cleanSiteCode = requiredText(siteCode, 'Site code', 20).toUpperCase();
+        String cleanStreet = optionalText(street, 'Street', 255);
+        String cleanCity = optionalText(city, 'City', 80);
+        String cleanProvince = optionalPicklist(province, PROVINCE_VALUES, 'province', null);
+        String cleanPostal = optionalText(postalCode, 'Postal code', 7);
+        String cleanStatus = optionalPicklist(
+            locationStatus, LOCATION_STATUS_VALUES, 'location status', 'Active');
+        String cleanCoverage = optionalPicklist(
+            coverageType, COVERAGE_TYPE_VALUES, 'coverage type', 'Shared');
+        Date startDate = resolveDate(activeFrom, 'active from');
+
+        if (DealerPortalMyAccessData.findLocationBySiteCode(cleanSiteCode) != null) {
+            throw handledError('A dealer location with site code ' + cleanSiteCode + ' already exists.');
+        }
+
+        DealerPortalMyAccessData.createLocationWithCoverage(
+            ctx.accountId, cleanName, cleanSiteCode, cleanStreet, cleanCity,
+            cleanProvince, cleanPostal, cleanStatus, cleanCoverage, startDate);
+    }
+
+    /**
+     * Adds or removes one available dealer location on a teammate contact
+     * (Contact_Location__c). The contact must be a same-account contact with an
+     * active portal user (and not the running user's own contact); the location
+     * must belong to the same dealer account.
+     */
+    @AuraEnabled(cacheable=false)
+    public static TeamDirectory setTeamMemberLocation(
+            String contactId, String locationId, Boolean enabled) {
+        try {
+            applyTeamMemberLocation(contactId, locationId, enabled);
+            return buildDealerTeam();
+        } catch (AuraHandledException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AuraHandledException('Unable to update the contact locations: ' + e.getMessage());
+        }
+    }
+
+    private static void applyTeamMemberLocation(
+            String contactId, String locationId, Boolean enabled) {
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        requireDealerPrincipal(ctx, 'assign dealer locations');
+
+        Contact target = resolveTeamTarget(ctx, contactId);
+        Dealer_Location__c location = resolveDealerLocation(ctx, locationId);
+        if (enabled == true) {
+            DealerPortalMyAccessData.addContactLocation(target.Id, location);
+        } else {
+            DealerPortalMyAccessData.removeContactLocation(target.Id, location.Id);
+        }
+    }
+
+    /**
+     * Resolves a location id only when a Dealer_Coverage__c row links it to the
+     * running Dealer Principal's dealer account. Anything else is rejected.
+     */
+    private static Dealer_Location__c resolveDealerLocation(
+            PortalApplicationAccess.PortalContext ctx, String locationId) {
+        if (String.isBlank(locationId)) {
+            throw handledError('A location is required.');
+        }
+        Id parsed;
+        try {
+            parsed = Id.valueOf(locationId);
+        } catch (Exception e) {
+            throw handledError('The selected location could not be read.');
+        }
+        Dealer_Location__c location =
+            DealerPortalMyAccessData.getAccountLocation(ctx.accountId, parsed);
+        if (location == null) {
+            throw handledError('That location is not under your dealer account.');
+        }
+        return location;
+    }
+
+    private static String requiredText(String value, String label, Integer maxLength) {
+        String trimmed = value == null ? '' : value.trim();
+        if (String.isBlank(trimmed)) {
+            throw handledError(label + ' is required.');
+        }
+        if (trimmed.length() > maxLength) {
+            throw handledError(label + ' must be ' + maxLength + ' characters or fewer.');
+        }
+        return trimmed;
+    }
+
+    private static String optionalText(String value, String label, Integer maxLength) {
+        String trimmed = value == null ? '' : value.trim();
+        if (String.isBlank(trimmed)) {
+            return null;
+        }
+        if (trimmed.length() > maxLength) {
+            throw handledError(label + ' must be ' + maxLength + ' characters or fewer.');
+        }
+        return trimmed;
+    }
+
+    private static String optionalPicklist(
+            String raw, List<String> allowed, String label, String defaultValue) {
+        if (String.isBlank(raw)) {
+            return defaultValue;
+        }
+        String target = normalize(raw);
+        for (String allowedValue : allowed) {
+            if (normalize(allowedValue) == target) {
+                return allowedValue;
+            }
+        }
+        throw handledError('Unknown ' + label + ': ' + raw);
+    }
+
+    private static Date resolveDate(String raw, String label) {
+        if (String.isBlank(raw)) {
+            return Date.today();
+        }
+        try {
+            return Date.valueOf(raw.trim());
+        } catch (Exception e) {
+            throw handledError('The ' + label + ' date is not valid.');
+        }
     }
 
     /**
@@ -556,6 +804,17 @@ public with sharing class DealerPortalMyAccessController {
             FeatureOptionInfo o = new FeatureOptionInfo();
             o.key = key;
             o.label = FEATURE_VALUES.get(key);
+            options.add(o);
+        }
+        return options;
+    }
+
+    private static List<OptionInfo> buildOptions(List<String> values) {
+        List<OptionInfo> options = new List<OptionInfo>();
+        for (String value : values) {
+            OptionInfo o = new OptionInfo();
+            o.value = value;
+            o.label = value;
             options.add(o);
         }
         return options;
@@ -703,6 +962,7 @@ public with sharing class DealerPortalMyAccessController {
         }
         for (Contact_Location__c cl : DealerPortalMyAccessData.getContactLocations(contactId)) {
             LocationInfo info = new LocationInfo();
+            info.locationId = cl.Location__c;
             info.name = cl.Location__r != null ? cl.Location__r.Name : cl.Name;
             if (cl.Location__r != null) {
                 info.siteCode = cl.Location__r.Site_Code__c;

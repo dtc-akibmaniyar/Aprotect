@@ -981,6 +981,536 @@ private class DealerPortalMyAccessControllerTest {
             'Enabling an existing value in any casing must not duplicate it');
     }
 
+    // ------------------------------------------- dealer locations & mapping
+
+    private static DealerPortalMyAccessController.LocationOptionInfo findLocation(
+            List<DealerPortalMyAccessController.LocationOptionInfo> locations, String siteCode) {
+        if (locations == null) {
+            return null;
+        }
+        for (DealerPortalMyAccessController.LocationOptionInfo l : locations) {
+            if (l.siteCode != null && l.siteCode.equalsIgnoreCase(siteCode)) {
+                return l;
+            }
+        }
+        return null;
+    }
+
+    @IsTest
+    static void dealerPrincipalCreatesLocationOnOwnAccount() {
+        User portalUser = primaryPortalUser();
+        Account dealer = primaryDealer();
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            DealerPortalMyAccessController.TeamDirectory dir =
+                DealerPortalMyAccessController.createDealerLocation(
+                    'A-Protect Newmarket 10 Davis Dr',
+                    'NEW-0401',
+                    '10 Davis Dr',
+                    'Newmarket',
+                    'ON',
+                    'L3Y 2M9',
+                    'Active',
+                    'Shared',
+                    '2026-12-01');
+
+            DealerPortalMyAccessController.LocationOptionInfo created =
+                findLocation(dir.locations, 'NEW-0401');
+            System.assertNotEquals(null, created,
+                'The new location must appear in the dealer location list immediately');
+            System.assertEquals('A-Protect Newmarket 10 Davis Dr', created.name);
+            System.assertEquals('Newmarket', created.city);
+            System.assertEquals('ON', created.province);
+            System.assertEquals('Shared', created.coverageType);
+
+            DealerPortalMyAccessController.MyAccessResult res =
+                DealerPortalMyAccessController.getMyAccess();
+            Boolean inCoverage = false;
+            for (DealerPortalMyAccessController.CoverageInfo cov : res.coverage) {
+                if (cov.siteCode == 'NEW-0401') {
+                    inCoverage = true;
+                }
+            }
+            System.assertEquals(true, inCoverage,
+                'The new location coverage must show on the Dealer Principal My Access panel');
+        }
+        Test.stopTest();
+
+        List<Dealer_Location__c> locs = [
+            SELECT Id, Name, Site_Code__c, City__c, Province__c, Street__c,
+                   Postal_Code__c, Location_Status__c, Location_Key__c
+            FROM Dealer_Location__c
+            WHERE Site_Code__c = 'NEW-0401'
+        ];
+        System.assertEquals(1, locs.size(), 'A new dealer location record must be created');
+        System.assertEquals('10 Davis Dr', locs[0].Street__c);
+        System.assertEquals('L3Y 2M9', locs[0].Postal_Code__c);
+        System.assertEquals('Active', locs[0].Location_Status__c);
+        System.assertEquals('LOC-NEW-0401', locs[0].Location_Key__c);
+
+        List<Dealer_Coverage__c> covs = [
+            SELECT Id, Dealer__c, Location__c, Coverage_Type__c, Active_From__c, Active_Key__c
+            FROM Dealer_Coverage__c
+            WHERE Location__c = :locs[0].Id
+        ];
+        System.assertEquals(1, covs.size(),
+            'The new location must be added under the dealer account via Dealer Coverage');
+        System.assertEquals(dealer.Id, covs[0].Dealer__c,
+            'Coverage must point at the running Dealer Principal dealer account');
+        System.assertEquals('Shared', covs[0].Coverage_Type__c);
+        System.assertEquals(Date.valueOf('2026-12-01'), covs[0].Active_From__c);
+    }
+
+    @IsTest
+    static void createLocationValidatesInput() {
+        User portalUser = primaryPortalUser();
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            String duplicateError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Duplicate Site', 'TOR1', null, 'Toronto', 'ON', null,
+                    'Active', 'Shared', null);
+            } catch (AuraHandledException e) {
+                duplicateError = e.getMessage();
+            }
+            System.assertNotEquals(null, duplicateError, 'A duplicate site code must be rejected');
+            System.assert(duplicateError.contains('already exists'),
+                'Duplicate site code should explain the conflict: ' + duplicateError);
+
+            String nameError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    '  ', 'VAL-001', null, null, null, null, null, null, null);
+            } catch (AuraHandledException e) {
+                nameError = e.getMessage();
+            }
+            System.assert(nameError != null && nameError.contains('Location name is required'),
+                'A blank name must be rejected: ' + nameError);
+
+            String siteError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Valid Name', '', null, null, null, null, null, null, null);
+            } catch (AuraHandledException e) {
+                siteError = e.getMessage();
+            }
+            System.assert(siteError != null && siteError.contains('Site code is required'),
+                'A blank site code must be rejected: ' + siteError);
+
+            String provinceError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Valid Name', 'VAL-002', null, null, 'XX', null, null, null, null);
+            } catch (AuraHandledException e) {
+                provinceError = e.getMessage();
+            }
+            System.assert(provinceError != null && provinceError.contains('Unknown province'),
+                'An invalid province must be rejected: ' + provinceError);
+
+            String statusError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Valid Name', 'VAL-003', null, null, 'ON', null, 'Open', null, null);
+            } catch (AuraHandledException e) {
+                statusError = e.getMessage();
+            }
+            System.assert(statusError != null && statusError.contains('Unknown location status'),
+                'An invalid location status must be rejected: ' + statusError);
+
+            String coverageError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Valid Name', 'VAL-004', null, null, 'ON', null, 'Active', 'Premium', null);
+            } catch (AuraHandledException e) {
+                coverageError = e.getMessage();
+            }
+            System.assert(coverageError != null && coverageError.contains('Unknown coverage type'),
+                'An invalid coverage type must be rejected: ' + coverageError);
+
+            String dateError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Valid Name', 'VAL-005', null, null, 'ON', null, 'Active', 'Shared', 'not-a-date');
+            } catch (AuraHandledException e) {
+                dateError = e.getMessage();
+            }
+            System.assert(dateError != null && dateError.contains('not valid'),
+                'An invalid date must be rejected: ' + dateError);
+
+            String longSiteError = null;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Valid Name', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', null, null, null, null,
+                    'Active', 'Shared', null);
+            } catch (AuraHandledException e) {
+                longSiteError = e.getMessage();
+            }
+            System.assert(longSiteError != null && longSiteError.contains('characters or fewer'),
+                'An over-long site code must be rejected: ' + longSiteError);
+
+            String longNameError = null;
+            try {
+                String longName = '';
+                while (longName.length() < 81) {
+                    longName += 'x';
+                }
+                DealerPortalMyAccessController.createDealerLocation(
+                    longName, 'VAL-006', null, null, null, null, null, null, null);
+            } catch (AuraHandledException e) {
+                longNameError = e.getMessage();
+            }
+            System.assert(longNameError != null && longNameError.contains('characters or fewer'),
+                'An over-long name must be rejected: ' + longNameError);
+        }
+        Test.stopTest();
+
+        System.assertEquals(0, [
+            SELECT COUNT()
+            FROM Dealer_Location__c
+            WHERE Site_Code__c IN ('VAL-001', 'VAL-002', 'VAL-003', 'VAL-004', 'VAL-005', 'VAL-006')
+        ], 'No location may be created when validation fails');
+    }
+
+    @IsTest
+    static void nonDealerPrincipalRefusedOnLocationCreateAndAssociation() {
+        Contact activeContact = contactByLastName('TeamActive');
+        User repUser = userForContact(activeContact.Id);
+        Dealer_Location__c existingLoc = [
+            SELECT Id, Site_Code__c
+            FROM Dealer_Location__c
+            WHERE Site_Code__c = 'TOR1'
+            LIMIT 1
+        ];
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(repUser) {
+            Boolean createRefused = false;
+            try {
+                DealerPortalMyAccessController.createDealerLocation(
+                    'Rep Site', 'REP-001', null, 'Toronto', 'ON', null,
+                    'Active', 'Shared', null);
+            } catch (AuraHandledException e) {
+                createRefused = true;
+                System.assert(e.getMessage().contains('Dealer Principal'),
+                    'Create refusal should name the role: ' + e.getMessage());
+            }
+            System.assertEquals(true, createRefused,
+                'A non-Dealer-Principal must not create a dealer location');
+
+            Boolean associateRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    activeContact.Id, existingLoc.Id, true);
+            } catch (AuraHandledException e) {
+                associateRefused = true;
+                System.assert(e.getMessage().contains('Dealer Principal'),
+                    'Association refusal should name the role: ' + e.getMessage());
+            }
+            System.assertEquals(true, associateRefused,
+                'A non-Dealer-Principal must not associate locations');
+        }
+        Test.stopTest();
+
+        System.assertEquals(0, [
+            SELECT COUNT()
+            FROM Dealer_Location__c
+            WHERE Site_Code__c = 'REP-001'
+        ], 'No location may be created by a non-Dealer-Principal');
+        System.assertEquals(0, [
+            SELECT COUNT()
+            FROM Contact_Location__c
+            WHERE Contact__c = :activeContact.Id
+        ], 'No contact location link may be created by a non-Dealer-Principal');
+    }
+
+    @IsTest
+    static void locationFromAnotherAccountIsRefused() {
+        User portalUser = primaryPortalUser();
+        Contact activeContact = contactByLastName('TeamActive');
+        Account otherDealer = [
+            SELECT Id
+            FROM Account
+            WHERE Name LIKE 'Other Dealer Team Test%'
+            LIMIT 1
+        ];
+
+        Dealer_Location__c otherLoc = new Dealer_Location__c(
+            Name = 'Other Dealer Site',
+            Site_Code__c = 'OTH-9001',
+            City__c = 'Ottawa',
+            Province__c = 'ON',
+            Location_Status__c = 'Active'
+        );
+        insert otherLoc;
+        insert new Dealer_Coverage__c(
+            Dealer__c = otherDealer.Id,
+            Location__c = otherLoc.Id,
+            Coverage_Type__c = 'Shared',
+            Active_From__c = Date.today()
+        );
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            DealerPortalMyAccessController.TeamDirectory dir =
+                DealerPortalMyAccessController.getDealerTeam();
+            System.assertEquals(null, findLocation(dir.locations, 'OTH-9001'),
+                'A location on another dealer account must not be offered');
+
+            Boolean refused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    activeContact.Id, otherLoc.Id, true);
+            } catch (AuraHandledException e) {
+                refused = true;
+                System.assert(e.getMessage().contains('not under your dealer account'),
+                    'Cross-account location refusal should explain the boundary: ' + e.getMessage());
+            }
+            System.assertEquals(true, refused,
+                'A location from another dealer account must be rejected');
+        }
+        Test.stopTest();
+
+        System.assertEquals(0, [
+            SELECT COUNT()
+            FROM Contact_Location__c
+            WHERE Contact__c = :activeContact.Id
+              AND Location__c = :otherLoc.Id
+        ], 'No link to another dealer account location may be created');
+    }
+
+    @IsTest
+    static void crossAccountTargetContactIsRejectedForLocationAssignment() {
+        User portalUser = primaryPortalUser();
+        Contact otherDealerContact = contactByLastName('OtherDealerPortal');
+        Dealer_Location__c loc = [
+            SELECT Id
+            FROM Dealer_Location__c
+            WHERE Site_Code__c = 'TOR1'
+            LIMIT 1
+        ];
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            Boolean refused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    otherDealerContact.Id, loc.Id, true);
+            } catch (AuraHandledException e) {
+                refused = true;
+                System.assert(e.getMessage().contains('not under your dealer account'),
+                    'Cross-account target refusal should explain the boundary: ' + e.getMessage());
+            }
+            System.assertEquals(true, refused,
+                'A contact on another dealer account must be rejected');
+        }
+        Test.stopTest();
+
+        System.assertEquals(0, [
+            SELECT COUNT()
+            FROM Contact_Location__c
+            WHERE Contact__c = :otherDealerContact.Id
+        ], 'A cross-account contact must not receive any location link');
+    }
+
+    @IsTest
+    static void dealerPrincipalAssociatesAndRemovesContactLocations() {
+        User portalUser = primaryPortalUser();
+        Contact activeContact = contactByLastName('TeamActive');
+        Dealer_Location__c firstLoc = [
+            SELECT Id, Site_Code__c
+            FROM Dealer_Location__c
+            WHERE Site_Code__c = 'TOR1'
+            LIMIT 1
+        ];
+
+        // Pre-existing primary location on the teammate contact.
+        insert new Contact_Location__c(
+            Contact__c = activeContact.Id,
+            Location__c = firstLoc.Id,
+            Is_Primary__c = true,
+            Active_From__c = Date.today()
+        );
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            DealerPortalMyAccessController.TeamDirectory dir =
+                DealerPortalMyAccessController.createDealerLocation(
+                    'A-Protect Barrie 20 Essa Rd',
+                    'BAR-0502',
+                    '20 Essa Rd',
+                    'Barrie',
+                    'ON',
+                    'L4N 3K4',
+                    'Active',
+                    'Shared',
+                    null);
+            DealerPortalMyAccessController.LocationOptionInfo second =
+                findLocation(dir.locations, 'BAR-0502');
+            System.assertNotEquals(null, second, 'The new location must be offered');
+
+            // Add the new location to the teammate.
+            dir = DealerPortalMyAccessController.setTeamMemberLocation(
+                activeContact.Id, second.locationId, true);
+            DealerPortalMyAccessController.TeamMemberInfo member =
+                findMember(dir.members, activeContact.Id);
+            System.assertNotEquals(null, member);
+            System.assertEquals(2, member.locationIds.size(),
+                'The contact must now have both the existing and the new location');
+            System.assert(listContains(member.locationIds, second.locationId),
+                'The new location must be attached to the contact');
+
+            // Adding the same location again must not duplicate the link.
+            DealerPortalMyAccessController.setTeamMemberLocation(
+                activeContact.Id, second.locationId, true);
+            List<Contact_Location__c> afterRepeat = DealerPortalMyAccessData.getContactLocations(
+                activeContact.Id);
+            System.assertEquals(2, afterRepeat.size(),
+                'Adding an existing location must not duplicate the link');
+
+            // Remove the original primary location: the new one is promoted.
+            dir = DealerPortalMyAccessController.setTeamMemberLocation(
+                activeContact.Id, firstLoc.Id, false);
+            member = findMember(dir.members, activeContact.Id);
+            System.assertEquals(1, member.locationIds.size(),
+                'Removing one location must preserve the other location');
+            System.assert(listContains(member.locationIds, second.locationId));
+
+            List<Contact_Location__c> remaining =
+                DealerPortalMyAccessData.getContactLocations(activeContact.Id);
+            System.assertEquals(1, remaining.size(),
+                'Only the remaining location link should exist');
+            System.assertEquals(second.locationId, remaining[0].Location__c);
+            System.assertEquals(true, remaining[0].Is_Primary__c,
+                'The remaining location must be promoted to primary');
+
+            // Removing the last location leaves no links.
+            dir = DealerPortalMyAccessController.setTeamMemberLocation(
+                activeContact.Id, second.locationId, false);
+            member = findMember(dir.members, activeContact.Id);
+            System.assertEquals(0, member.locationIds.size(), 'All locations should be removed');
+
+            // Removing an unlinked location is a harmless no-op.
+            dir = DealerPortalMyAccessController.setTeamMemberLocation(
+                activeContact.Id, firstLoc.Id, false);
+            System.assertEquals(0, findMember(dir.members, activeContact.Id).locationIds.size());
+        }
+        Test.stopTest();
+
+        System.assertEquals(0, [
+            SELECT COUNT()
+            FROM Contact_Location__c
+            WHERE Contact__c = :activeContact.Id
+        ], 'No contact location links should remain');
+    }
+
+    @IsTest
+    static void invalidLocationAndContactIdsAreRejected() {
+        User portalUser = primaryPortalUser();
+        Contact activeContact = contactByLastName('TeamActive');
+        Contact ownContact = contactByLastName('DealerPrincipal');
+        Contact noPortalContact = contactByLastName('NoPortal');
+        Dealer_Location__c loc = [
+            SELECT Id
+            FROM Dealer_Location__c
+            WHERE Site_Code__c = 'TOR1'
+            LIMIT 1
+        ];
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            String badLocationError = null;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    activeContact.Id, 'not-a-real-id', true);
+            } catch (AuraHandledException e) {
+                badLocationError = e.getMessage();
+            }
+            System.assert(badLocationError != null && badLocationError.contains('could not be read'),
+                'A malformed location id must be rejected: ' + badLocationError);
+
+            String blankLocationError = null;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    activeContact.Id, '', true);
+            } catch (AuraHandledException e) {
+                blankLocationError = e.getMessage();
+            }
+            System.assert(blankLocationError != null && blankLocationError.contains('A location is required'),
+                'A blank location id must be rejected: ' + blankLocationError);
+
+            String badContactError = null;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    'not-a-real-id', loc.Id, true);
+            } catch (AuraHandledException e) {
+                badContactError = e.getMessage();
+            }
+            System.assert(badContactError != null && badContactError.contains('could not be read'),
+                'A malformed contact id must be rejected: ' + badContactError);
+
+            String ownContactError = null;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    ownContact.Id, loc.Id, true);
+            } catch (AuraHandledException e) {
+                ownContactError = e.getMessage();
+            }
+            System.assert(ownContactError != null && ownContactError.contains('your own portal access'),
+                'The running user own contact must be rejected: ' + ownContactError);
+
+            String noPortalError = null;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    noPortalContact.Id, loc.Id, true);
+            } catch (AuraHandledException e) {
+                noPortalError = e.getMessage();
+            }
+            System.assert(noPortalError != null && noPortalError.contains('active portal user'),
+                'A contact without an active portal user must be rejected: ' + noPortalError);
+
+            Dealer_Location__c orphanLoc = new Dealer_Location__c(
+                Name = 'Uncovered Site',
+                Site_Code__c = 'ORPH-0001',
+                Location_Status__c = 'Active'
+            );
+            insert orphanLoc;
+            String unknownLocationError = null;
+            try {
+                DealerPortalMyAccessController.setTeamMemberLocation(
+                    activeContact.Id, orphanLoc.Id, true);
+            } catch (AuraHandledException e) {
+                unknownLocationError = e.getMessage();
+            }
+            System.assert(unknownLocationError != null
+                && unknownLocationError.contains('not under your dealer account'),
+                'A location with no coverage for the dealer must be rejected: ' + unknownLocationError);
+        }
+        Test.stopTest();
+
+        System.assertEquals(0, [
+            SELECT COUNT()
+            FROM Contact_Location__c
+            WHERE Contact__c IN (:activeContact.Id, :noPortalContact.Id)
+        ], 'Invalid inputs must not create any contact location link');
+        // The Dealer Principal contact already owns its @TestSetup location;
+        // the refused attempts must not have added another.
+        System.assertEquals(1, [
+            SELECT COUNT()
+            FROM Contact_Location__c
+            WHERE Contact__c = :ownContact.Id
+        ], 'Own contact must keep only its existing location link');
+    }
+
     // ------------------------------------------------------------- pure helpers
 
     @IsTest
