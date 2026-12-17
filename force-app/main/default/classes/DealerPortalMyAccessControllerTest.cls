@@ -12,9 +12,72 @@ private class DealerPortalMyAccessControllerTest {
             WHERE Id = :portalUser.ContactId
             LIMIT 1
         ];
+        c.FirstName = 'Primary';
+        c.LastName = 'DealerPrincipal';
         c.Portal_Roles__c = 'Dealer Principal';
         c.Features__c = 'Can Pay;Can Invoice';
         update c;
+
+        // ---- Dealer team fixtures (same dealer account)
+
+        // Other contact with an ACTIVE portal user -> must be listed.
+        User activeMate = TestDataFactory.createPortalUser(dealer.Id, true);
+        Contact activeContact = [
+            SELECT Id
+            FROM Contact
+            WHERE Id = :activeMate.ContactId
+            LIMIT 1
+        ];
+        activeContact.FirstName = 'Alex';
+        activeContact.LastName = 'TeamActive';
+        activeContact.Portal_Roles__c = 'Sales Rep';
+        activeContact.Features__c = 'Can Pay;Can Sign';
+        update activeContact;
+
+        // Contact with NO portal user -> must never be listed.
+        insert new Contact(
+            FirstName = 'No',
+            LastName = 'NoPortal',
+            Email = 'noportal@example.invalid',
+            AccountId = dealer.Id,
+            Portal_Roles__c = 'Sales Rep'
+        );
+
+        // Contact whose portal user is INACTIVE -> must never be listed.
+        User inactiveMate = TestDataFactory.createPortalUser(dealer.Id, true);
+        Contact inactiveContact = [
+            SELECT Id
+            FROM Contact
+            WHERE Id = :inactiveMate.ContactId
+            LIMIT 1
+        ];
+        inactiveContact.FirstName = 'Ina';
+        inactiveContact.LastName = 'InactivePortal';
+        inactiveContact.Portal_Roles__c = 'Sales Rep';
+        inactiveContact.Features__c = 'Can Pay';
+        update inactiveContact;
+        inactiveMate.IsActive = false;
+        update inactiveMate;
+
+        // Contact with an active portal user under a DIFFERENT dealer account.
+        Account otherDealer = new Account(
+            Name = 'Other Dealer Team Test ' + DateTime.now().getTime(),
+            RecordTypeId = TestDataFactory.getRecordTypeId('Account', 'Dealer_Account'),
+            Phone = '416-555-0199'
+        );
+        insert otherDealer;
+        User otherMate = TestDataFactory.createPortalUser(otherDealer.Id, true);
+        Contact otherContact = [
+            SELECT Id
+            FROM Contact
+            WHERE Id = :otherMate.ContactId
+            LIMIT 1
+        ];
+        otherContact.FirstName = 'Other';
+        otherContact.LastName = 'OtherDealerPortal';
+        otherContact.Portal_Roles__c = 'Sales Rep';
+        otherContact.Features__c = 'Can Pay';
+        update otherContact;
 
         Dealer_Location__c loc = new Dealer_Location__c(
             Name = 'Toronto Primary',
@@ -56,10 +119,50 @@ private class DealerPortalMyAccessControllerTest {
         return [
             SELECT Id, ContactId, Name, UserType, Profile.Name
             FROM User
-            WHERE Alias = 'ptlu'
+            WHERE Contact.LastName = 'DealerPrincipal'
               AND ContactId != null
             LIMIT 1
         ];
+    }
+
+    private static Contact contactByLastName(String lastName) {
+        return [
+            SELECT Id, Name, Email, AccountId, Portal_Roles__c, Features__c
+            FROM Contact
+            WHERE LastName = :lastName
+            LIMIT 1
+        ];
+    }
+
+    private static User userForContact(Id contactId) {
+        return [
+            SELECT Id, ContactId, Name, UserType, IsActive
+            FROM User
+            WHERE ContactId = :contactId
+            LIMIT 1
+        ];
+    }
+
+    private static DealerPortalMyAccessController.TeamMemberInfo findMember(
+            List<DealerPortalMyAccessController.TeamMemberInfo> members, Id contactId) {
+        for (DealerPortalMyAccessController.TeamMemberInfo m : members) {
+            if (m.contactId == contactId) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static Boolean listContains(List<String> values, String target) {
+        if (values == null) {
+            return false;
+        }
+        for (String v : values) {
+            if (v != null && v.trim().toLowerCase() == target.trim().toLowerCase()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Account primaryDealer() {
@@ -532,6 +635,350 @@ private class DealerPortalMyAccessControllerTest {
             DealerPortalMyAccessController.hasPortalRole('Sales Rep;Dealer Principal', 'Dealer Principal'));
         System.assertEquals(false,
             DealerPortalMyAccessController.hasPortalRole('Sales Rep;Territory Manager', 'Dealer Principal'));
+    }
+
+    // ------------------------------------------------- dealer team management
+
+    @IsTest
+    static void dealerPrincipalSeesOnlyActivePortalTeamMembers() {
+        User portalUser = primaryPortalUser();
+        Contact activeContact = contactByLastName('TeamActive');
+        Contact noPortalContact = contactByLastName('NoPortal');
+        Contact inactiveContact = contactByLastName('InactivePortal');
+        Contact otherDealerContact = contactByLastName('OtherDealerPortal');
+
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            DealerPortalMyAccessController.MyAccessResult res =
+                DealerPortalMyAccessController.getMyAccess();
+            System.assertEquals(true, res.canManageTeam,
+                'Dealer Principal may manage the dealer portal team');
+
+            DealerPortalMyAccessController.TeamDirectory dir =
+                DealerPortalMyAccessController.getDealerTeam();
+
+            System.assertEquals(1, dir.members.size(),
+                'Only same-account contacts with an active portal user are listed');
+            DealerPortalMyAccessController.TeamMemberInfo member = dir.members[0];
+            System.assertEquals(activeContact.Id, member.contactId);
+            System.assertEquals('Alex TeamActive', member.name);
+            System.assertEquals('Sales Rep', member.roles[0]);
+            System.assertEquals(true, listContains(member.featureKeys, 'can-pay'));
+            System.assertEquals(true, listContains(member.featureKeys, 'can-sign'));
+            System.assertEquals(false, listContains(member.featureKeys, 'can-invoice'));
+
+            // Own contact, no-portal contact, inactive user and cross-account
+            // contacts must all be absent.
+            System.assertEquals(null, findMember(dir.members, portalUser.ContactId),
+                'The running user must not appear in their own team list');
+            System.assertEquals(null, findMember(dir.members, noPortalContact.Id),
+                'A contact with no portal user must not be listed');
+            System.assertEquals(null, findMember(dir.members, inactiveContact.Id),
+                'A contact with an inactive portal user must not be listed');
+            System.assertEquals(null, findMember(dir.members, otherDealerContact.Id),
+                'A contact on another dealer account must not be listed');
+
+            System.assertEquals(4, dir.roleOptions.size(),
+                'Portal role options must expose the exact allowed values');
+            System.assertEquals(5, dir.featureOptions.size(),
+                'Feature options must expose the five feature checks');
+        }
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void nonDealerPrincipalRefusedOnTeamReadAndWrite() {
+        Contact activeContact = contactByLastName('TeamActive');
+        User repUser = userForContact(activeContact.Id);
+        Contact inactiveContact = contactByLastName('InactivePortal');
+
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(repUser) {
+            DealerPortalMyAccessController.MyAccessResult res =
+                DealerPortalMyAccessController.getMyAccess();
+            System.assertEquals(false, res.canManageTeam,
+                'A Sales Rep must not see team management');
+
+            Boolean readRefused = false;
+            try {
+                DealerPortalMyAccessController.getDealerTeam();
+            } catch (AuraHandledException e) {
+                readRefused = true;
+                System.assert(e.getMessage().contains('Dealer Principal'),
+                    'Read refusal should name the role: ' + e.getMessage());
+            }
+            System.assertEquals(true, readRefused,
+                'A non-Dealer-Principal must not read the dealer team');
+
+            Boolean roleRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberRole(
+                    inactiveContact.Id, 'Territory Manager', true);
+            } catch (AuraHandledException e) {
+                roleRefused = true;
+                System.assert(e.getMessage().contains('Dealer Principal'),
+                    'Role write refusal should name the role: ' + e.getMessage());
+            }
+            System.assertEquals(true, roleRefused,
+                'A non-Dealer-Principal must not assign roles');
+
+            Boolean featureRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberFeature(
+                    inactiveContact.Id, 'can-sign', true);
+            } catch (AuraHandledException e) {
+                featureRefused = true;
+                System.assert(e.getMessage().contains('Dealer Principal'),
+                    'Feature write refusal should name the role: ' + e.getMessage());
+            }
+            System.assertEquals(true, featureRefused,
+                'A non-Dealer-Principal must not assign permissions');
+        }
+        Test.stopTest();
+
+        Contact after = contactByLastName('InactivePortal');
+        System.assertEquals('Sales Rep', after.Portal_Roles__c,
+            'Roles must be unchanged after a refused write');
+        System.assertEquals('Can Pay', after.Features__c,
+            'Features must be unchanged after a refused write');
+    }
+
+    @IsTest
+    static void dealerPrincipalAssignsRolesAndPermissionsPreservingExistingValues() {
+        User portalUser = primaryPortalUser();
+        Contact activeContact = contactByLastName('TeamActive');
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            DealerPortalMyAccessController.TeamDirectory dir =
+                DealerPortalMyAccessController.setTeamMemberRole(
+                    activeContact.Id, 'Territory Manager', true);
+
+            Contact afterRoleAdd = [
+                SELECT Portal_Roles__c, Features__c
+                FROM Contact
+                WHERE Id = :activeContact.Id
+                LIMIT 1
+            ];
+            System.assert(afterRoleAdd.Portal_Roles__c.contains('Sales Rep'),
+                'Adding a role must preserve the existing role: ' + afterRoleAdd.Portal_Roles__c);
+            System.assert(afterRoleAdd.Portal_Roles__c.contains('Territory Manager'),
+                'Adding a role must add the new role: ' + afterRoleAdd.Portal_Roles__c);
+            System.assertEquals(true,
+                listContains(findMember(dir.members, activeContact.Id).roles, 'Territory Manager'));
+
+            DealerPortalMyAccessController.setTeamMemberFeature(
+                activeContact.Id, 'can-sign', false);
+            Contact afterFeatureRemove = [
+                SELECT Portal_Roles__c, Features__c
+                FROM Contact
+                WHERE Id = :activeContact.Id
+                LIMIT 1
+            ];
+            System.assertEquals('Can Pay', afterFeatureRemove.Features__c,
+                'Removing one permission must preserve the other permissions');
+
+            DealerPortalMyAccessController.setTeamMemberFeature(
+                activeContact.Id, 'can-bulk-pay', true);
+            Contact afterFeatureAdd = [
+                SELECT Portal_Roles__c, Features__c
+                FROM Contact
+                WHERE Id = :activeContact.Id
+                LIMIT 1
+            ];
+            System.assertEquals('Can Pay;Can Bulk Pay', afterFeatureAdd.Features__c,
+                'Adding a permission must preserve existing permissions');
+
+            DealerPortalMyAccessController.setTeamMemberRole(
+                activeContact.Id, 'Sales Rep', false);
+            Contact afterRoleRemove = [
+                SELECT Portal_Roles__c, Features__c
+                FROM Contact
+                WHERE Id = :activeContact.Id
+                LIMIT 1
+            ];
+            System.assertEquals('Territory Manager', afterRoleRemove.Portal_Roles__c,
+                'Removing one role must preserve the other roles');
+        }
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void crossAccountTargetIsRejected() {
+        User portalUser = primaryPortalUser();
+        Contact otherDealerContact = contactByLastName('OtherDealerPortal');
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            Boolean roleRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberRole(
+                    otherDealerContact.Id, 'Territory Manager', true);
+            } catch (AuraHandledException e) {
+                roleRefused = true;
+                System.assert(e.getMessage().contains('not under your dealer account'),
+                    'Cross-account refusal should explain the account boundary: ' + e.getMessage());
+            }
+            System.assertEquals(true, roleRefused,
+                'A contact on another dealer account must be rejected');
+
+            Boolean featureRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberFeature(
+                    otherDealerContact.Id, 'can-pay', false);
+            } catch (AuraHandledException e) {
+                featureRefused = true;
+                System.assert(e.getMessage().contains('not under your dealer account'),
+                    'Cross-account refusal should explain the account boundary: ' + e.getMessage());
+            }
+            System.assertEquals(true, featureRefused,
+                'Permissions on another dealer account must be rejected');
+        }
+        Test.stopTest();
+
+        Contact after = [
+            SELECT Portal_Roles__c, Features__c
+            FROM Contact
+            WHERE Id = :otherDealerContact.Id
+            LIMIT 1
+        ];
+        System.assertEquals('Sales Rep', after.Portal_Roles__c);
+        System.assertEquals('Can Pay', after.Features__c,
+            'Cross-account contact must remain unchanged');
+    }
+
+    @IsTest
+    static void invalidRoleAndFeatureValuesAreRejected() {
+        User portalUser = primaryPortalUser();
+        Contact activeContact = contactByLastName('TeamActive');
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            Boolean roleRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberRole(
+                    activeContact.Id, 'Super Admin', true);
+            } catch (AuraHandledException e) {
+                roleRefused = true;
+                System.assert(e.getMessage().contains('Unknown portal role'),
+                    'Unknown roles should report a clear error: ' + e.getMessage());
+            }
+            System.assertEquals(true, roleRefused, 'Unknown roles must be rejected');
+
+            Boolean featureRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberFeature(
+                    activeContact.Id, 'can-delete-everything', true);
+            } catch (AuraHandledException e) {
+                featureRefused = true;
+                System.assert(e.getMessage().contains('Unknown access check'),
+                    'Unknown feature keys should report a clear error: ' + e.getMessage());
+            }
+            System.assertEquals(true, featureRefused,
+                'Unknown feature keys must be rejected');
+        }
+        Test.stopTest();
+
+        Contact after = [
+            SELECT Portal_Roles__c, Features__c
+            FROM Contact
+            WHERE Id = :activeContact.Id
+            LIMIT 1
+        ];
+        System.assertEquals('Sales Rep', after.Portal_Roles__c);
+        System.assertEquals('Can Pay;Can Sign', after.Features__c,
+            'Contact must be unchanged after invalid values are rejected');
+    }
+
+    @IsTest
+    static void contactsWithoutActivePortalUsersAreExcludedAndRejected() {
+        User portalUser = primaryPortalUser();
+        Contact inactiveContact = contactByLastName('InactivePortal');
+        Contact noPortalContact = contactByLastName('NoPortal');
+        Contact ownContact = contactByLastName('DealerPrincipal');
+        User inactiveUser = userForContact(inactiveContact.Id);
+
+        PortalApplicationAccess.resetCache();
+
+        Test.startTest();
+        System.runAs(portalUser) {
+            Boolean inactiveRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberFeature(
+                    inactiveContact.Id, 'can-pay', false);
+            } catch (AuraHandledException e) {
+                inactiveRefused = true;
+                System.assert(e.getMessage().contains('active portal user'),
+                    'Inactive portal user should be rejected: ' + e.getMessage());
+            }
+            System.assertEquals(true, inactiveRefused,
+                'A contact whose portal user is inactive cannot be targeted');
+
+            Boolean noPortalRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberRole(
+                    noPortalContact.Id, 'Territory Manager', true);
+            } catch (AuraHandledException e) {
+                noPortalRefused = true;
+                System.assert(e.getMessage().contains('active portal user'),
+                    'Contact without a portal user should be rejected: ' + e.getMessage());
+            }
+            System.assertEquals(true, noPortalRefused,
+                'A contact without a portal user cannot be targeted');
+
+            Boolean ownRefused = false;
+            try {
+                DealerPortalMyAccessController.setTeamMemberFeature(
+                    ownContact.Id, 'can-pay', false);
+            } catch (AuraHandledException e) {
+                ownRefused = true;
+                System.assert(e.getMessage().contains('your own portal access'),
+                    'Own contact should be rejected: ' + e.getMessage());
+            }
+            System.assertEquals(true, ownRefused,
+                'A Dealer Principal cannot target their own contact here');
+        }
+        Test.stopTest();
+
+        System.assertEquals(false, inactiveUser.IsActive,
+            'Inactive portal user must still be inactive');
+        Contact inactiveAfter = [
+            SELECT Features__c
+            FROM Contact
+            WHERE Id = :inactiveContact.Id
+            LIMIT 1
+        ];
+        System.assertEquals('Can Pay', inactiveAfter.Features__c,
+            'Deactivated portal user contact must remain unchanged');
+        Contact ownAfter = [
+            SELECT Features__c
+            FROM Contact
+            WHERE Id = :ownContact.Id
+            LIMIT 1
+        ];
+        System.assertEquals('Can Pay;Can Invoice', ownAfter.Features__c,
+            'Own contact must remain unchanged');
+    }
+
+    @IsTest
+    static void multiSelectValueHelper() {
+        System.assertEquals('Territory Manager;Sales Rep',
+            DealerPortalMyAccessController.applyMultiSelectValue(
+                'Territory Manager', 'Sales Rep', true));
+        System.assertEquals('Territory Manager',
+            DealerPortalMyAccessController.applyMultiSelectValue(
+                'Territory Manager;Sales Rep', 'Sales Rep', false));
+        System.assertEquals('sales rep',
+            DealerPortalMyAccessController.applyMultiSelectValue(
+                'sales rep', 'Sales Rep', true),
+            'Enabling an existing value in any casing must not duplicate it');
     }
 
     // ------------------------------------------------------------- pure helpers

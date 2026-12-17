@@ -32,6 +32,14 @@ public with sharing class DealerPortalMyAccessController {
     /** Only a contact carrying this Portal_Roles__c value may edit access checks. */
     private static final String DEALER_PRINCIPAL_ROLE = 'Dealer Principal';
 
+    /** Exact Contact.Portal_Roles__c multipicklist values allowed by the org. */
+    private static final List<String> PORTAL_ROLE_VALUES = new List<String>{
+        'Dealer Principal',
+        'Territory Manager',
+        'Location Manager',
+        'Sales Rep'
+    };
+
     /** Feature check key -> exact Contact.Features__c multipicklist value. */
     private static final Map<String, String> FEATURE_VALUES = new Map<String, String>{
         'can-pay' => 'Can Pay',
@@ -39,6 +47,15 @@ public with sharing class DealerPortalMyAccessController {
         'can-bulk-pay' => 'Can Bulk Pay',
         'can-sign' => 'Can Sign',
         'can-cancel-application' => 'Can Cancel Application'
+    };
+
+    /** Stable display order for the feature check keys. */
+    private static final List<String> FEATURE_KEYS = new List<String>{
+        'can-pay',
+        'can-invoice',
+        'can-bulk-pay',
+        'can-sign',
+        'can-cancel-application'
     };
 
     // ---------------------------------------------------------------- DTOs
@@ -49,6 +66,7 @@ public with sharing class DealerPortalMyAccessController {
         @AuraEnabled public String accessDetail;
         @AuraEnabled public Boolean accessDenied;
         @AuraEnabled public Boolean canEditFeatures;
+        @AuraEnabled public Boolean canManageTeam;
         @AuraEnabled public IdentityInfo identity;
         @AuraEnabled public List<FeatureInfo> features;
         @AuraEnabled public List<LocationInfo> locations;
@@ -119,6 +137,33 @@ public with sharing class DealerPortalMyAccessController {
         @AuraEnabled public Boolean dealershipWide;
     }
 
+    public class TeamDirectory {
+        @AuraEnabled public List<TeamMemberInfo> members;
+        @AuraEnabled public List<OptionInfo> roleOptions;
+        @AuraEnabled public List<FeatureOptionInfo> featureOptions;
+    }
+
+    public class TeamMemberInfo {
+        @AuraEnabled public String contactId;
+        @AuraEnabled public String name;
+        @AuraEnabled public String email;
+        @AuraEnabled public String title;
+        @AuraEnabled public String portalUserName;
+        @AuraEnabled public List<String> roles;
+        @AuraEnabled public List<String> features;
+        @AuraEnabled public List<String> featureKeys;
+    }
+
+    public class OptionInfo {
+        @AuraEnabled public String value;
+        @AuraEnabled public String label;
+    }
+
+    public class FeatureOptionInfo {
+        @AuraEnabled public String key;
+        @AuraEnabled public String label;
+    }
+
     // ------------------------------------------------------------ entry point
 
     @AuraEnabled(cacheable=false)
@@ -178,6 +223,10 @@ public with sharing class DealerPortalMyAccessController {
         result.accessDenied = isAccessDenied(ctx);
         result.canEditFeatures = ctx.isPortalUser
             && c != null
+            && hasPortalRole(c.Portal_Roles__c, DEALER_PRINCIPAL_ROLE);
+        result.canManageTeam = ctx.isPortalUser
+            && c != null
+            && c.AccountId != null
             && hasPortalRole(c.Portal_Roles__c, DEALER_PRINCIPAL_ROLE);
         result.accessHeadline = accessHeadline(ctx);
         result.accessDetail = accessDetail(ctx, dealer != null ? dealer.Name : null);
@@ -295,6 +344,255 @@ public with sharing class DealerPortalMyAccessController {
         DealerPortalMyAccessData.updateContactFeatures(contactId, updatedFeatures);
     }
 
+    // ---------------------------------------------- dealer team management
+
+    /**
+     * Lists the OTHER contacts under the running Dealer Principal's dealer
+     * account that have an active portal user (User.IsActive = true and
+     * User.UserType = 'PowerPartner'). Contacts without an active portal user
+     * are never returned, and the running user's own contact is excluded.
+     *
+     * Refuses any caller that is not a portal user whose own contact carries
+     * the Dealer Principal portal role.
+     */
+    @AuraEnabled(cacheable=false)
+    public static TeamDirectory getDealerTeam() {
+        try {
+            return buildDealerTeam();
+        } catch (AuraHandledException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AuraHandledException('Unable to read dealer portal users: ' + e.getMessage());
+        }
+    }
+
+    private static TeamDirectory buildDealerTeam() {
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        requireDealerPrincipal(ctx, 'view dealer portal users');
+
+        TeamDirectory dir = new TeamDirectory();
+        dir.roleOptions = buildRoleOptions();
+        dir.featureOptions = buildFeatureOptions();
+        dir.members = new List<TeamMemberInfo>();
+
+        if (ctx.accountId == null || ctx.contactId == null) {
+            return dir;
+        }
+
+        List<Contact> contacts =
+            DealerPortalMyAccessData.getAccountContacts(ctx.accountId, ctx.contactId);
+        Set<Id> contactIds = new Set<Id>();
+        for (Contact c : contacts) {
+            contactIds.add(c.Id);
+        }
+        Map<Id, User> portalUsers =
+            DealerPortalMyAccessData.getActivePortalUsersByContact(contactIds);
+
+        for (Contact c : contacts) {
+            if (!portalUsers.containsKey(c.Id)) {
+                continue; // no active portal user -> not shown
+            }
+            User u = portalUsers.get(c.Id);
+            TeamMemberInfo m = new TeamMemberInfo();
+            m.contactId = c.Id;
+            m.name = c.Name;
+            m.email = String.isNotBlank(c.Email) ? c.Email : u.Email;
+            m.title = c.Title;
+            m.portalUserName = u.Name;
+            m.roles = splitMultiValue(c.Portal_Roles__c);
+            m.features = splitMultiValue(c.Features__c);
+            m.featureKeys = featureKeysFor(c.Features__c);
+            dir.members.add(m);
+        }
+        return dir;
+    }
+
+    /**
+     * Adds or removes one Contact.Portal_Roles__c value on a teammate contact
+     * under the running Dealer Principal's dealer account.
+     */
+    @AuraEnabled(cacheable=false)
+    public static TeamDirectory setTeamMemberRole(
+            String contactId, String role, Boolean enabled) {
+        try {
+            applyTeamMemberRole(contactId, role, enabled);
+            return buildDealerTeam();
+        } catch (AuraHandledException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AuraHandledException('Unable to update the portal role: ' + e.getMessage());
+        }
+    }
+
+    private static void applyTeamMemberRole(String contactId, String role, Boolean enabled) {
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        requireDealerPrincipal(ctx, 'assign dealer portal roles');
+
+        Contact target = resolveTeamTarget(ctx, contactId);
+        String roleValue = resolveRoleValue(role);
+        if (roleValue == null) {
+            throw handledError('Unknown portal role: ' + (role == null ? '' : role));
+        }
+
+        String updatedRoles = applyMultiSelectValue(target.Portal_Roles__c, roleValue, enabled == true);
+        if (updatedRoles == target.Portal_Roles__c) {
+            return;
+        }
+        DealerPortalMyAccessData.updateContactRoles(contactId, updatedRoles);
+    }
+
+    /**
+     * Adds or removes one Contact.Features__c value on a teammate contact under
+     * the running Dealer Principal's dealer account. Uses the same feature keys
+     * as the self-service access checks.
+     */
+    @AuraEnabled(cacheable=false)
+    public static TeamDirectory setTeamMemberFeature(
+            String contactId, String featureKey, Boolean enabled) {
+        try {
+            applyTeamMemberFeature(contactId, featureKey, enabled);
+            return buildDealerTeam();
+        } catch (AuraHandledException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AuraHandledException('Unable to update the portal permissions: ' + e.getMessage());
+        }
+    }
+
+    private static void applyTeamMemberFeature(String contactId, String featureKey, Boolean enabled) {
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        requireDealerPrincipal(ctx, 'assign dealer portal permissions');
+
+        Contact target = resolveTeamTarget(ctx, contactId);
+
+        String normalizedKey = featureKey == null ? '' : featureKey.trim().toLowerCase();
+        if (!FEATURE_VALUES.containsKey(normalizedKey)) {
+            throw handledError('Unknown access check: ' + (featureKey == null ? '' : featureKey));
+        }
+        String featureValue = FEATURE_VALUES.get(normalizedKey);
+
+        String updatedFeatures = applyMultiSelectValue(target.Features__c, featureValue, enabled == true);
+        if (updatedFeatures == target.Features__c) {
+            return;
+        }
+        DealerPortalMyAccessData.updateContactFeatures(contactId, updatedFeatures);
+    }
+
+    /**
+     * Server-side gate for every team read/write. Never trusts UI flags.
+     */
+    private static void requireDealerPrincipal(
+            PortalApplicationAccess.PortalContext ctx, String action) {
+        if (ctx == null || !ctx.isPortalUser) {
+            throw handledError('Only a dealer portal Dealer Principal can ' + action + '.');
+        }
+        if (!ctx.hasDealership()) {
+            throw handledError('Your portal user is not linked to a dealer account.');
+        }
+        if (!ctx.isDealerPrincipal()) {
+            throw handledError('Only a Dealer Principal can ' + action + '.');
+        }
+    }
+
+    /**
+     * Validates that the target contact belongs to the running Dealer
+     * Principal's dealer account, is not the running user's own contact, and
+     * has an active linked portal user.
+     */
+    private static Contact resolveTeamTarget(
+            PortalApplicationAccess.PortalContext ctx, String contactId) {
+        if (String.isBlank(contactId)) {
+            throw handledError('A contact is required.');
+        }
+        Id targetId;
+        try {
+            targetId = Id.valueOf(contactId);
+        } catch (Exception e) {
+            throw handledError('The selected contact could not be read.');
+        }
+        Contact target = DealerPortalMyAccessData.getContactAccess(targetId);
+        if (target == null) {
+            throw handledError('The selected contact could not be read.');
+        }
+        if (target.AccountId == null || target.AccountId != ctx.accountId) {
+            throw handledError('That contact is not under your dealer account.');
+        }
+        if (target.Id == ctx.contactId) {
+            throw handledError('You cannot change your own portal access here.');
+        }
+        if (!DealerPortalMyAccessData.hasActivePortalUser(targetId)) {
+            throw handledError('That contact does not have an active portal user.');
+        }
+        return target;
+    }
+
+    private static String resolveRoleValue(String role) {
+        if (String.isBlank(role)) {
+            return null;
+        }
+        String target = normalize(role);
+        for (String allowed : PORTAL_ROLE_VALUES) {
+            if (normalize(allowed) == target) {
+                return allowed;
+            }
+        }
+        return null;
+    }
+
+    private static List<OptionInfo> buildRoleOptions() {
+        List<OptionInfo> options = new List<OptionInfo>();
+        for (String value : PORTAL_ROLE_VALUES) {
+            OptionInfo o = new OptionInfo();
+            o.value = value;
+            o.label = value;
+            options.add(o);
+        }
+        return options;
+    }
+
+    private static List<FeatureOptionInfo> buildFeatureOptions() {
+        List<FeatureOptionInfo> options = new List<FeatureOptionInfo>();
+        for (String key : FEATURE_KEYS) {
+            FeatureOptionInfo o = new FeatureOptionInfo();
+            o.key = key;
+            o.label = FEATURE_VALUES.get(key);
+            options.add(o);
+        }
+        return options;
+    }
+
+    private static List<String> splitMultiValue(String raw) {
+        List<String> values = new List<String>();
+        Set<String> seen = new Set<String>();
+        if (String.isBlank(raw)) {
+            return values;
+        }
+        for (String part : raw.split(';')) {
+            String value = part == null ? '' : part.trim();
+            if (String.isBlank(value)) {
+                continue;
+            }
+            String norm = normalize(value);
+            if (!seen.contains(norm)) {
+                seen.add(norm);
+                values.add(value);
+            }
+        }
+        return values;
+    }
+
+    private static List<String> featureKeysFor(String featuresRaw) {
+        Set<String> features = parseFeatures(featuresRaw);
+        List<String> keys = new List<String>();
+        for (String key : FEATURE_KEYS) {
+            String value = FEATURE_VALUES.get(key);
+            if (value != null && features.contains(normalize(value))) {
+                keys.add(key);
+            }
+        }
+        return keys;
+    }
+
     /**
      * Adds (enabled=true) or removes (enabled=false) one exact picklist value in
      * a Contact.Features__c multipicklist string while preserving every other
@@ -302,6 +600,15 @@ public with sharing class DealerPortalMyAccessController {
      */
     @TestVisible
     private static String applyFeatureValue(String current, String featureValue, Boolean enabled) {
+        return applyMultiSelectValue(current, featureValue, enabled);
+    }
+
+    /**
+     * Adds (enabled=true) or removes (enabled=false) one exact multipicklist
+     * value while preserving every other value and its order.
+     */
+    @TestVisible
+    private static String applyMultiSelectValue(String current, String valueToApply, Boolean enabled) {
         List<String> values = new List<String>();
         Set<String> seen = new Set<String>();
         if (String.isNotBlank(current)) {
@@ -318,11 +625,11 @@ public with sharing class DealerPortalMyAccessController {
             }
         }
 
-        String targetNorm = normalize(featureValue);
+        String targetNorm = normalize(valueToApply);
         Boolean present = seen.contains(targetNorm);
         if (enabled == true) {
             if (!present) {
-                values.add(featureValue);
+                values.add(valueToApply);
             }
         } else if (present) {
             List<String> remaining = new List<String>();

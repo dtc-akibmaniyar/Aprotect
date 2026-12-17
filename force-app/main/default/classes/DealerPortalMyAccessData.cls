@@ -55,9 +55,9 @@ public without sharing class DealerPortalMyAccessData {
     /**
      * Applies a pre-computed Contact.Features__c value to one contact.
      * Called ONLY by DealerPortalMyAccessController after it has verified that
-     * the running user's own Contact carries the Dealer Principal role. The
-     * contact id is resolved server-side from UserInfo.getUserId() (never passed
-     * by the LWC), and only the Features__c field is written.
+     * the running user's own Contact carries the Dealer Principal role (for the
+     * self view) or that the running Dealer Principal is allowed to manage the
+     * target contact (for the dealer team view). Only Features__c is written.
      */
     public static void updateContactFeatures(Id contactId, String featuresValue) {
         if (contactId == null) {
@@ -66,6 +66,93 @@ public without sharing class DealerPortalMyAccessData {
         Contact toUpdate = new Contact(Id = contactId);
         toUpdate.Features__c = String.isBlank(featuresValue) ? null : featuresValue;
         update toUpdate;
+    }
+
+    /**
+     * Applies a pre-computed Contact.Portal_Roles__c value to one contact.
+     * Called ONLY after DealerPortalMyAccessController has verified the running
+     * Dealer Principal and the target contact's account/portal-user eligibility.
+     */
+    public static void updateContactRoles(Id contactId, String rolesValue) {
+        if (contactId == null) {
+            return;
+        }
+        Contact toUpdate = new Contact(Id = contactId);
+        toUpdate.Portal_Roles__c = String.isBlank(rolesValue) ? null : rolesValue;
+        update toUpdate;
+    }
+
+    /**
+     * Returns every contact under a dealer account except the given contact
+     * (the running user's own contact), ordered by name. without sharing
+     * because the portal profile cannot read sibling contacts through sharing.
+     */
+    public static List<Contact> getAccountContacts(Id dealerAccountId, Id excludeContactId) {
+        if (dealerAccountId == null) {
+            return new List<Contact>();
+        }
+        return [
+            SELECT Id, Name, FirstName, LastName, Email, Title, AccountId,
+                   Portal_Roles__c, Features__c
+            FROM Contact
+            WHERE AccountId = :dealerAccountId
+              AND Id != :excludeContactId
+            ORDER BY Name ASC
+        ];
+    }
+
+    /**
+     * Active portal users (UserType = 'PowerPartner') keyed by ContactId.
+     * Inactive users and internal users are excluded.
+     */
+    public static Map<Id, User> getActivePortalUsersByContact(Set<Id> contactIds) {
+        Map<Id, User> byContact = new Map<Id, User>();
+        if (contactIds == null || contactIds.isEmpty()) {
+            return byContact;
+        }
+        for (User u : [
+            SELECT Id, Name, Email, IsActive, UserType, ContactId
+            FROM User
+            WHERE ContactId IN :contactIds
+              AND IsActive = true
+              AND UserType = 'PowerPartner'
+            ORDER BY Name ASC
+        ]) {
+            if (u.ContactId != null && !byContact.containsKey(u.ContactId)) {
+                byContact.put(u.ContactId, u);
+            }
+        }
+        return byContact;
+    }
+
+    /** True when the contact has an active linked portal user. */
+    public static Boolean hasActivePortalUser(Id contactId) {
+        if (contactId == null) {
+            return false;
+        }
+        List<User> users = [
+            SELECT Id
+            FROM User
+            WHERE ContactId = :contactId
+              AND IsActive = true
+              AND UserType = 'PowerPartner'
+            LIMIT 1
+        ];
+        return !users.isEmpty();
+    }
+
+    /** Reads the access fields of one contact for server-side authorization. */
+    public static Contact getContactAccess(Id contactId) {
+        if (contactId == null) {
+            return null;
+        }
+        List<Contact> contacts = [
+            SELECT Id, Name, Email, Title, AccountId, Portal_Roles__c, Features__c
+            FROM Contact
+            WHERE Id = :contactId
+            LIMIT 1
+        ];
+        return contacts.isEmpty() ? null : contacts[0];
     }
 
     /**

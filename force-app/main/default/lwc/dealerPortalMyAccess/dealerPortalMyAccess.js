@@ -1,6 +1,9 @@
 import { LightningElement, track } from 'lwc';
 import getMyAccess from '@salesforce/apex/DealerPortalMyAccessController.getMyAccess';
 import setFeatureAccess from '@salesforce/apex/DealerPortalMyAccessController.setFeatureAccess';
+import getDealerTeam from '@salesforce/apex/DealerPortalMyAccessController.getDealerTeam';
+import setTeamMemberRole from '@salesforce/apex/DealerPortalMyAccessController.setTeamMemberRole';
+import setTeamMemberFeature from '@salesforce/apex/DealerPortalMyAccessController.setTeamMemberFeature';
 
 export default class DealerPortalMyAccess extends LightningElement {
     @track data;
@@ -8,6 +11,67 @@ export default class DealerPortalMyAccess extends LightningElement {
     @track error;
     @track toggleError;
     @track savingKeys = {};
+
+    @track teamData;
+    @track teamLoading = false;
+    @track teamError;
+    @track teamSaving = {};
+
+    async loadTeam() {
+        this.teamLoading = true;
+        this.teamError = null;
+        try {
+            this.teamData = await getDealerTeam();
+        } catch (err) {
+            this.teamError = this.extractError(err);
+            this.teamData = undefined;
+        } finally {
+            this.teamLoading = false;
+        }
+    }
+
+    async handleTeamToggle(event) {
+        const contactId = event.target.dataset.contact;
+        const kind = event.target.dataset.kind;
+        const enabled = event.target.checked === true;
+        if (!contactId || this.teamSaving[contactId] === true) {
+            return;
+        }
+        this.teamError = null;
+        this.teamSaving = Object.assign({}, this.teamSaving, { [contactId]: true });
+        try {
+            let result;
+            if (kind === 'role') {
+                result = await setTeamMemberRole({
+                    contactId: contactId,
+                    role: event.target.dataset.value,
+                    enabled: enabled
+                });
+            } else {
+                result = await setTeamMemberFeature({
+                    contactId: contactId,
+                    featureKey: event.target.dataset.key,
+                    enabled: enabled
+                });
+            }
+            this.teamData = result;
+        } catch (err) {
+            this.teamError = this.extractError(err);
+            await this.refreshTeam();
+        } finally {
+            const next = Object.assign({}, this.teamSaving);
+            delete next[contactId];
+            this.teamSaving = next;
+        }
+    }
+
+    async refreshTeam() {
+        try {
+            this.teamData = await getDealerTeam();
+        } catch (err) {
+            // Keep the last known state; the team error is already shown.
+        }
+    }
 
     async handleFeatureToggle(event) {
         const key = event.target.dataset.key;
@@ -52,6 +116,9 @@ export default class DealerPortalMyAccess extends LightningElement {
         try {
             const result = await getMyAccess();
             this.data = result;
+            if (result && result.canManageTeam === true) {
+                await this.loadTeam();
+            }
         } catch (err) {
             this.error = this.extractError(err);
         } finally {
@@ -251,6 +318,50 @@ export default class DealerPortalMyAccess extends LightningElement {
                 saving: saving,
                 isDisabled: !editable || saving,
                 rowClass: editable ? 'check-row editable' : 'check-row'
+            };
+        });
+    }
+
+    get canManageTeam() {
+        return this.data !== undefined && this.data !== null && this.data.canManageTeam === true;
+    }
+
+    get hasTeamMembers() {
+        return this.teamMembers.length > 0;
+    }
+
+    get teamMembers() {
+        const dir = this.teamData;
+        if (!dir || !dir.members) {
+            return [];
+        }
+        const roleOpts = dir.roleOptions || [];
+        const featureOpts = dir.featureOptions || [];
+        return dir.members.map((m) => {
+            const saving = this.teamSaving[m.contactId] === true;
+            const roles = (m.roles || []).map((r) => this.normalize(r));
+            const featureKeys = (m.featureKeys || []).map((k) => this.normalize(k));
+            const metaParts = [m.title, m.email, m.portalUserName ? 'User: ' + m.portalUserName : '']
+                .filter(function (v) { return v; });
+            return {
+                contactId: m.contactId,
+                name: m.name || 'Portal user',
+                meta: metaParts.join(' · '),
+                saving: saving,
+                roleOptions: roleOpts.map((o) => ({
+                    id: m.contactId + '-role-' + o.value,
+                    value: o.value,
+                    label: o.label,
+                    checked: roles.indexOf(this.normalize(o.value)) !== -1,
+                    disabled: saving
+                })),
+                featureOptions: featureOpts.map((f) => ({
+                    id: m.contactId + '-feat-' + f.key,
+                    featureKey: f.key,
+                    label: f.label,
+                    checked: featureKeys.indexOf(this.normalize(f.key)) !== -1,
+                    disabled: saving
+                }))
             };
         });
     }

@@ -125,6 +125,80 @@
                 </div>
             </section>
 
+            <!-- Dealer portal users (Dealer Principal only) -->
+            <template if:true={canManageTeam}>
+                <section class="section-card">
+                    <div class="section-head">
+                        <h3 class="section-title">Dealer portal users</h3>
+                        <span class="info-wrap" tabindex="0" title="Other contacts under your dealer account with an active portal user. As Dealer Principal you can assign portal roles and permissions to them." aria-label="About dealer portal users">
+                            <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
+                            <span class="info-tooltip" role="tooltip">Other contacts under your dealer account with an active portal user. As Dealer Principal you can assign portal roles and permissions to them.</span>
+                        </span>
+                    </div>
+                    <p class="section-help">Only contacts under your dealer account with an active portal user are listed. Tick or untick a role or permission to save it to that contact immediately.</p>
+                    <template if:true={teamError}>
+                        <div class="check-error">{teamError}</div>
+                    </template>
+                    <template if:true={teamLoading}>
+                        <div class="team-state">Loading dealer portal users…</div>
+                    </template>
+                    <template if:false={teamLoading}>
+                        <template if:true={hasTeamMembers}>
+                            <div class="team-list">
+                                <template for:each={teamMembers} for:item="member">
+                                    <div class="team-row" key={member.contactId}>
+                                        <div class="team-head">
+                                            <span class="team-name">{member.name}</span>
+                                            <template if:true={member.saving}>
+                                                <span class="team-saving">Saving…</span>
+                                            </template>
+                                            <div class="team-meta">{member.meta}</div>
+                                        </div>
+                                        <div class="team-columns">
+                                            <div class="team-col">
+                                                <div class="team-col-title">Portal roles</div>
+                                                <template for:each={member.roleOptions} for:item="opt">
+                                                    <lightning-input
+                                                        key={opt.id}
+                                                        type="checkbox"
+                                                        label={opt.label}
+                                                        checked={opt.checked}
+                                                        disabled={opt.disabled}
+                                                        data-contact={member.contactId}
+                                                        data-kind="role"
+                                                        data-value={opt.value}
+                                                        onchange={handleTeamToggle}>
+                                                    </lightning-input>
+                                                </template>
+                                            </div>
+                                            <div class="team-col">
+                                                <div class="team-col-title">Permissions</div>
+                                                <template for:each={member.featureOptions} for:item="fopt">
+                                                    <lightning-input
+                                                        key={fopt.id}
+                                                        type="checkbox"
+                                                        label={fopt.label}
+                                                        checked={fopt.checked}
+                                                        disabled={fopt.disabled}
+                                                        data-contact={member.contactId}
+                                                        data-kind="feature"
+                                                        data-key={fopt.featureKey}
+                                                        onchange={handleTeamToggle}>
+                                                    </lightning-input>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                        <template if:false={hasTeamMembers}>
+                            <div class="empty-note">No other contacts under your dealer account have an active portal user.</div>
+                        </template>
+                    </template>
+                </section>
+            </template>
+
             <!-- Effective record scope -->
             <section class="section-card">
                 <div class="section-head">
