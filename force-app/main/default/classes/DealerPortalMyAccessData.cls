@@ -9,12 +9,13 @@
  *      user calling the main `with sharing` controller gets zero rows from those
  *      objects, even for the user's own contact/dealer. The portal must still
  *      show the user their own location, so those three reads live here.
- *   2. PermissionSetAssignment is setup metadata that a Partner Community user
- *      cannot read through with-sharing Apex. The checklist needs the running
- *      user's own assignments to report granted / not granted honestly.
- *   3. Application__c is also External-Sharing = Private; the effective scope
+ *   2. Application__c is also External-Sharing = Private; the effective scope
  *      count must apply PortalApplicationAccess.portalScopeClause (the portal
  *      rule), not the user's sharing rows.
+ *
+ * The access checklist never reads PermissionSetAssignment: access is derived
+ * solely from the running user's own Contact.Features__c values, which the main
+ * controller reads with sharing.
  *
  * SECURITY: every method is scoped to ids resolved by the main controller from
  * UserInfo.getUserId() (own user -> own contact -> own dealer account). Nothing
@@ -51,21 +52,20 @@ public without sharing class DealerPortalMyAccessData {
         ];
     }
 
-    public static Set<String> getAssignedPermissionSetNames(Id userId) {
-        Set<String> names = new Set<String>();
-        if (userId == null) {
-            return names;
+    /**
+     * Applies a pre-computed Contact.Features__c value to one contact.
+     * Called ONLY by DealerPortalMyAccessController after it has verified that
+     * the running user's own Contact carries the Dealer Principal role. The
+     * contact id is resolved server-side from UserInfo.getUserId() (never passed
+     * by the LWC), and only the Features__c field is written.
+     */
+    public static void updateContactFeatures(Id contactId, String featuresValue) {
+        if (contactId == null) {
+            return;
         }
-        for (PermissionSetAssignment psa : [
-            SELECT PermissionSet.Name
-            FROM PermissionSetAssignment
-            WHERE AssigneeId = :userId
-        ]) {
-            if (psa.PermissionSet != null && String.isNotBlank(psa.PermissionSet.Name)) {
-                names.add(psa.PermissionSet.Name);
-            }
-        }
-        return names;
+        Contact toUpdate = new Contact(Id = contactId);
+        toUpdate.Features__c = String.isBlank(featuresValue) ? null : featuresValue;
+        update toUpdate;
     }
 
     /**

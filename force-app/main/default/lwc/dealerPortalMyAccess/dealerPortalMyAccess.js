@@ -1,10 +1,46 @@
 import { LightningElement, track } from 'lwc';
 import getMyAccess from '@salesforce/apex/DealerPortalMyAccessController.getMyAccess';
+import setFeatureAccess from '@salesforce/apex/DealerPortalMyAccessController.setFeatureAccess';
 
 export default class DealerPortalMyAccess extends LightningElement {
     @track data;
     @track isLoading = true;
     @track error;
+    @track toggleError;
+    @track savingKeys = {};
+
+    async handleFeatureToggle(event) {
+        const key = event.target.dataset.key;
+        const enabled = event.target.checked === true;
+        if (!key || this.savingKeys[key] === true) {
+            return;
+        }
+        this.toggleError = null;
+        this.savingKeys = Object.assign({}, this.savingKeys, { [key]: true });
+        try {
+            const result = await setFeatureAccess({ featureKey: key, enabled: enabled });
+            this.data = result;
+        } catch (err) {
+            this.toggleError = this.extractError(err);
+            await this.refreshAccess();
+        } finally {
+            const next = Object.assign({}, this.savingKeys);
+            delete next[key];
+            this.savingKeys = next;
+        }
+    }
+
+    async refreshAccess() {
+        try {
+            this.data = await getMyAccess();
+        } catch (err) {
+            // Keep the last known state; the toggle error is already shown.
+        }
+    }
+
+    get canEditFeatures() {
+        return this.data !== undefined && this.data !== null && this.data.canEditFeatures === true;
+    }
 
     connectedCallback() {
         this.loadAccess();
@@ -77,26 +113,65 @@ export default class DealerPortalMyAccess extends LightningElement {
         return this.featureChips.length > 0;
     }
 
-    get roleRows() {
-        return this.data && this.data.roles ? this.data.roles : [];
+    normalize(value) {
+        return (value || '').trim().toLowerCase();
     }
 
-    get hasRoles() {
-        return this.roleRows.length > 0;
-    }
-
-    get rolesEmptyMessage() {
-        if (this.data && this.data.isPortalUser) {
-            return 'No role assigned — no access. Your contact has no Portal_Roles__c value.';
+    buildWindowText(from, to) {
+        if (from && to) {
+            return from + ' → ' + to;
         }
-        return 'No portal role applies to an internal user.';
+        if (from) {
+            return 'From ' + from;
+        }
+        if (to) {
+            return 'Until ' + to;
+        }
+        return '';
     }
 
-    get locations() {
-        if (!this.data || !this.data.locations) {
-            return [];
-        }
-        return this.data.locations.map((loc, index) => {
+    buildCoverageItem(cov, index) {
+        return {
+            key: 'cov-' + index,
+            index: index,
+            coverageType: cov.coverageType || 'Coverage',
+            locationName: cov.locationName || 'Location not set',
+            siteCode: cov.siteCode || '',
+            city: cov.city || '',
+            province: cov.province || '',
+            activeText: cov.isActive ? 'Active' : 'Inactive',
+            badgeClass: cov.isActive ? 'cov-badge active' : 'cov-badge inactive',
+            windowText: this.buildWindowText(cov.activeFrom, cov.activeTo)
+        };
+    }
+
+    get locationCoverageRows() {
+        const locs = (this.data && this.data.locations) ? this.data.locations : [];
+        const covs = (this.data && this.data.coverage) ? this.data.coverage : [];
+        const covItems = covs.map((cov, index) => this.buildCoverageItem(cov, index));
+        const used = [];
+
+        const rows = locs.map((loc, index) => {
+            const locSite = this.normalize(loc.siteCode);
+            const locName = this.normalize(loc.name);
+            const matched = [];
+            covItems.forEach(function (item) {
+                if (used.indexOf(item.index) !== -1) {
+                    return;
+                }
+                const covSite = item.siteCode.trim().toLowerCase();
+                const covName = item.locationName.trim().toLowerCase();
+                let matchedRow = false;
+                if (locSite && covSite) {
+                    matchedRow = locSite === covSite;
+                } else if (locName && covName) {
+                    matchedRow = locName === covName;
+                }
+                if (matchedRow) {
+                    used.push(item.index);
+                    matched.push(item);
+                }
+            });
             const summary = [loc.siteCode, loc.city, loc.province]
                 .filter(function (v) { return v; })
                 .join(' · ');
@@ -104,49 +179,56 @@ export default class DealerPortalMyAccess extends LightningElement {
                 .filter(function (v) { return v; })
                 .join(' ');
             return {
-                key: 'location-' + index,
+                key: 'combo-loc-' + index,
+                rowClass: loc.isPrimary ? 'combo-row primary' : 'combo-row',
                 name: loc.name || 'Dealer location',
                 summary: summary || '—',
                 address: address || '',
                 status: loc.status || (loc.isActive ? 'Active' : 'Inactive'),
                 isPrimary: loc.isPrimary === true,
                 isActive: loc.isActive === true,
-                cardClass: loc.isPrimary ? 'location-card primary' : 'location-card'
+                isUnmapped: false,
+                unmappedNote: '',
+                coverage: matched,
+                hasCoverage: matched.length > 0
             };
         });
-    }
 
-    get hasLocations() {
-        return this.locations.length > 0;
-    }
-
-    get coverageRows() {
-        if (!this.data || !this.data.coverage) {
-            return [];
-        }
-        return this.data.coverage.map((cov, index) => {
-            const summary = [cov.siteCode, cov.city, cov.province]
+        covItems.forEach(function (item) {
+            if (used.indexOf(item.index) !== -1) {
+                return;
+            }
+            const summary = [item.siteCode, item.city, item.province]
                 .filter(function (v) { return v; })
                 .join(' · ');
-            return {
-                key: 'coverage-' + index,
-                coverageType: cov.coverageType || 'Coverage',
-                locationName: cov.locationName || 'Location not set',
+            rows.push({
+                key: 'combo-cov-' + item.index,
+                rowClass: 'combo-row dealer-coverage-row',
+                name: item.locationName,
                 summary: summary || '—',
-                activeText: cov.isActive ? 'Active' : 'Inactive',
-                badgeClass: cov.isActive ? 'cov-badge active' : 'cov-badge inactive'
-            };
+                address: '',
+                status: '',
+                isPrimary: false,
+                isActive: true,
+                isUnmapped: true,
+                unmappedNote: 'Dealer-level coverage — this location is not mapped to you.',
+                coverage: [item],
+                hasCoverage: true
+            });
         });
+
+        return rows;
     }
 
-    get hasCoverage() {
-        return this.coverageRows.length > 0;
+    get hasLocationCoverageRows() {
+        return this.locationCoverageRows.length > 0;
     }
 
     get checks() {
         if (!this.data || !this.data.checks) {
             return [];
         }
+        const canEdit = this.canEditFeatures === true;
         return this.data.checks.map((check) => {
             let badgeClass = 'check-badge granted';
             if (check.bypassed) {
@@ -154,14 +236,21 @@ export default class DealerPortalMyAccess extends LightningElement {
             } else if (!check.granted) {
                 badgeClass = 'check-badge missing';
             }
+            const saving = this.savingKeys[check.key] === true;
+            const editable = canEdit && check.bypassed !== true;
             return {
                 key: check.key,
                 label: check.label,
                 description: check.description,
                 detail: check.detail,
                 source: check.source,
-                statusLabel: check.statusLabel,
-                badgeClass: badgeClass
+                statusLabel: saving ? 'Saving…' : check.statusLabel,
+                granted: check.granted === true,
+                badgeClass: badgeClass,
+                editable: editable,
+                saving: saving,
+                isDisabled: !editable || saving,
+                rowClass: editable ? 'check-row editable' : 'check-row'
             };
         });
     }

@@ -3,7 +3,7 @@
     <apiVersion>58.0</apiVersion>
     <isExposed>true</isExposed>
     <masterLabel>Dealer Portal My Access</masterLabel>
-    <description>Shows the running dealer portal user their access, location, role and permission checks.</description>
+    <description>Shows the running dealer portal user their access, location and feature-based access checks.</description>
     <targets>
         <target>lightning__AppPage</target>
         <target>lightning__RecordPage</target>

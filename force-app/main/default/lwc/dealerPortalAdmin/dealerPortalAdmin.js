@@ -39,9 +39,5 @@ export default class DealerPortalAdmin extends LightningElement {
     get isSettingsTab() {
         return this.activeTab === 'settings';
     }
-
-    get isAccessTab() {
-        return this.activeTab === 'access';
-    }
     
 }

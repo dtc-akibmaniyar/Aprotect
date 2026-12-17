@@ -1,10 +1,5 @@
 <template>
     <div class="my-access-container">
-        <div class="page-header">
-            <h2 class="page-title">My Access</h2>
-            <p class="page-subtitle">Your dealer portal identity, location, role and the permissions the portal enforces for you.</p>
-        </div>
-
         <template if:true={isLoading}>
             <div class="state-box">Loading your access…</div>
         </template>
@@ -22,107 +17,100 @@
                 <div class="banner-detail">{data.accessDetail}</div>
             </div>
 
-            <!-- Identity and capability chips -->
+            <!-- Location & coverage -->
             <section class="section-card">
-                <h3 class="section-title">Identity &amp; access</h3>
-                <div class="detail-grid">
-                    <template for:each={identityRows} for:item="row">
-                        <div class="detail-item" key={row.label}>
-                            <span class="detail-label">{row.label}</span>
-                            <span class="detail-value">{row.value}</span>
-                        </div>
-                    </template>
+                <div class="section-head">
+                    <h3 class="section-title">Dealer location &amp; coverage</h3>
+                    <span class="info-wrap" tabindex="0" title="The dealer locations mapped to you and the coverage your dealership holds for each site." aria-label="About dealer location and coverage">
+                        <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
+                        <span class="info-tooltip" role="tooltip">The dealer locations mapped to you and the coverage your dealership holds for each site.</span>
+                    </span>
                 </div>
-                <div class="chip-block">
-                    <span class="chip-block-label">Features (Can Pay / Can Invoice)</span>
-                    <template if:true={hasFeatures}>
-                        <div class="chip-row">
-                            <template for:each={featureChips} for:item="chip">
-                                <span class="feature-chip" key={chip.label}>{chip.label}</span>
-                            </template>
-                        </div>
-                    </template>
-                    <template if:false={hasFeatures}>
-                        <span class="empty-inline">No portal features are configured on this contact.</span>
-                    </template>
-                </div>
-            </section>
-
-            <!-- Location -->
-            <section class="section-card">
-                <h3 class="section-title">Dealer location</h3>
-                <template if:true={hasLocations}>
+                <template if:true={hasLocationCoverageRows}>
                     <div class="card-list">
-                        <template for:each={locations} for:item="loc">
-                            <div class={loc.cardClass} key={loc.key}>
-                                <div class="location-head">
-                                    <span class="location-name">{loc.name}</span>
-                                    <template if:true={loc.isPrimary}>
-                                        <span class="loc-badge primary">Primary</span>
-                                    </template>
-                                    <template if:false={loc.isActive}>
-                                        <span class="loc-badge inactive">Inactive</span>
-                                    </template>
-                                    <span class="loc-status">{loc.status}</span>
-                                </div>
-                                <div class="location-line">{loc.summary}</div>
-                                <template if:true={loc.address}>
-                                    <div class="location-address">{loc.address}</div>
-                                </template>
-                            </div>
-                        </template>
-                    </div>
-                </template>
-                <template if:false={hasLocations}>
-                    <div class="empty-note">No dealer location is mapped to this contact.</div>
-                </template>
-
-                <div class="coverage-block">
-                    <h4 class="sub-title">Dealer coverage</h4>
-                    <template if:true={hasCoverage}>
-                        <div class="card-list">
-                            <template for:each={coverageRows} for:item="cov">
-                                <div class="coverage-card" key={cov.key}>
-                                    <div class="coverage-head">
-                                        <span class="coverage-type">{cov.coverageType}</span>
-                                        <span class={cov.badgeClass}>{cov.activeText}</span>
+                        <template for:each={locationCoverageRows} for:item="row">
+                            <div class={row.rowClass} key={row.key}>
+                                <div class="combo-location">
+                                    <div class="location-head">
+                                        <span class="location-name">{row.name}</span>
+                                        <template if:true={row.isPrimary}>
+                                            <span class="loc-badge primary">Primary</span>
+                                        </template>
+                                        <template if:true={row.isUnmapped}>
+                                            <span class="loc-badge dealer-level">Dealer-level</span>
+                                        </template>
+                                        <template if:false={row.isActive}>
+                                            <span class="loc-badge inactive">Inactive</span>
+                                        </template>
+                                        <template if:true={row.status}>
+                                            <span class="loc-status">{row.status}</span>
+                                        </template>
                                     </div>
-                                    <div class="coverage-line">{cov.locationName} — {cov.summary}</div>
+                                    <div class="location-line">{row.summary}</div>
+                                    <template if:true={row.address}>
+                                        <div class="location-address">{row.address}</div>
+                                    </template>
+                                    <template if:true={row.unmappedNote}>
+                                        <div class="coverage-note">{row.unmappedNote}</div>
+                                    </template>
                                 </div>
-                            </template>
-                        </div>
-                    </template>
-                    <template if:false={hasCoverage}>
-                        <div class="empty-note">No dealer coverage is configured for this dealership.</div>
-                    </template>
-                </div>
-            </section>
-
-            <!-- Roles -->
-            <section class="section-card">
-                <h3 class="section-title">Roles</h3>
-                <template if:true={hasRoles}>
-                    <div class="card-list">
-                        <template for:each={roleRows} for:item="role">
-                            <div class="role-card" key={role.value}>
-                                <div class="role-value">{role.value}</div>
-                                <div class="role-meaning">{role.meaning}</div>
+                                <div class="combo-coverage">
+                                    <template if:true={row.hasCoverage}>
+                                        <template for:each={row.coverage} for:item="cov">
+                                            <div class="cov-line" key={cov.key}>
+                                                <span class="cov-type-pill">{cov.coverageType}</span>
+                                                <span class={cov.badgeClass}>{cov.activeText}</span>
+                                                <template if:true={cov.windowText}>
+                                                    <span class="cov-window">{cov.windowText}</span>
+                                                </template>
+                                            </div>
+                                        </template>
+                                    </template>
+                                    <template if:false={row.hasCoverage}>
+                                        <span class="no-coverage">No coverage</span>
+                                    </template>
+                                </div>
                             </div>
                         </template>
                     </div>
                 </template>
-                <template if:false={hasRoles}>
-                    <div class="empty-note">{rolesEmptyMessage}</div>
+                <template if:false={hasLocationCoverageRows}>
+                    <div class="empty-note">No dealer location or coverage is configured for this contact.</div>
                 </template>
             </section>
 
             <!-- Permission checks -->
             <section class="section-card">
-                <h3 class="section-title">Permission checks</h3>
-                <p class="section-help">The capabilities the portal enforces, checked against your own contact features and permission sets.</p>
+                <div class="section-head">
+                    <h3 class="section-title">Access checks</h3>
+                    <span class="info-wrap" tabindex="0" title="The portal capabilities checked against your contact's Features — ticked means the feature is granted to you." aria-label="About access checks">
+                        <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
+                        <span class="info-tooltip" role="tooltip">The portal capabilities checked against your contact's Features — ticked means the feature is granted to you.</span>
+                    </span>
+                </div>
+                <template if:true={canEditFeatures}>
+                    <p class="section-help">As Dealer Principal you can tick or untick each access check. Changes are saved to your contact Features immediately.</p>
+                </template>
+                <template if:false={canEditFeatures}>
+                    <p class="section-help">The capabilities the portal enforces, checked against your contact Features only. No permission-set membership is used.</p>
+                </template>
+                <template if:true={toggleError}>
+                    <div class="check-error">{toggleError}</div>
+                </template>
                 <div class="check-list">
                     <template for:each={checks} for:item="check">
-                        <div class="check-row" key={check.key}>
+                        <div class={check.rowClass} key={check.key}>
+                            <div class="check-control">
+                                <lightning-input
+                                    type="checkbox"
+                                    label={check.label}
+                                    variant="label-hidden"
+                                    checked={check.granted}
+                                    disabled={check.isDisabled}
+                                    data-key={check.key}
+                                    onchange={handleFeatureToggle}>
+                                </lightning-input>
+                            </div>
                             <div class="check-main">
                                 <div class="check-label-line">
                                     <span class="check-label">{check.label}</span>
@@ -139,7 +127,13 @@
 
             <!-- Effective record scope -->
             <section class="section-card">
-                <h3 class="section-title">Record scope</h3>
+                <div class="section-head">
+                    <h3 class="section-title">Record scope</h3>
+                    <span class="info-wrap" tabindex="0" title="How many applications the portal currently lets you see, using the same rule as the applications list." aria-label="About record scope">
+                        <lightning-icon icon-name="utility:info" size="xx-small" variant="inverse"></lightning-icon>
+                        <span class="info-tooltip" role="tooltip">How many applications the portal currently lets you see, using the same rule as the applications list.</span>
+                    </span>
+                </div>
                 <div class={scopeClass}>
                     <div class="scope-number">{scopeNumber}</div>
                     <div class="scope-body">

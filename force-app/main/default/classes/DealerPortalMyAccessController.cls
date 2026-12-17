@@ -4,11 +4,13 @@
  * Powers the "My Access" panel of the Dealer Portal Administration page.
  * It returns ONLY the running user's own portal profile:
  *   - identity (user, contact, dealer account, profile)
- *   - effective portal role(s) from Contact.Portal_Roles__c
- *   - feature chips from Contact.Features__c (Can Pay / Can Invoice)
+ *   - feature chips from Contact.Features__c
+ *     (Can Pay / Can Invoice / Can Bulk Pay / Can Sign / Can Cancel Application)
  *   - mapped dealer location(s) from Contact_Location__c (primary first)
  *   - dealer coverage for the user's dealer from Dealer_Coverage__c
- *   - a granted / not-granted checklist of the capabilities the portal enforces
+ *   - a granted / not-granted checklist of the capabilities the portal enforces,
+ *     each row derived ONLY from the running user's Contact.Features__c values
+ *     (no permission-set reads)
  *   - the effective application record scope count, using the same
  *     PortalApplicationAccess rule the portal list view uses
  *
@@ -27,6 +29,18 @@
  */
 public with sharing class DealerPortalMyAccessController {
 
+    /** Only a contact carrying this Portal_Roles__c value may edit access checks. */
+    private static final String DEALER_PRINCIPAL_ROLE = 'Dealer Principal';
+
+    /** Feature check key -> exact Contact.Features__c multipicklist value. */
+    private static final Map<String, String> FEATURE_VALUES = new Map<String, String>{
+        'can-pay' => 'Can Pay',
+        'can-invoice' => 'Can Invoice',
+        'can-bulk-pay' => 'Can Bulk Pay',
+        'can-sign' => 'Can Sign',
+        'can-cancel-application' => 'Can Cancel Application'
+    };
+
     // ---------------------------------------------------------------- DTOs
 
     public class MyAccessResult {
@@ -34,8 +48,8 @@ public with sharing class DealerPortalMyAccessController {
         @AuraEnabled public String accessHeadline;
         @AuraEnabled public String accessDetail;
         @AuraEnabled public Boolean accessDenied;
+        @AuraEnabled public Boolean canEditFeatures;
         @AuraEnabled public IdentityInfo identity;
-        @AuraEnabled public List<RoleInfo> roles;
         @AuraEnabled public List<FeatureInfo> features;
         @AuraEnabled public List<LocationInfo> locations;
         @AuraEnabled public List<CoverageInfo> coverage;
@@ -56,11 +70,6 @@ public with sharing class DealerPortalMyAccessController {
         @AuraEnabled public String userType;
         @AuraEnabled public Boolean contactLinked;
         @AuraEnabled public Boolean dealershipLinked;
-    }
-
-    public class RoleInfo {
-        @AuraEnabled public String value;
-        @AuraEnabled public String meaning;
     }
 
     public class FeatureInfo {
@@ -167,6 +176,9 @@ public with sharing class DealerPortalMyAccessController {
         MyAccessResult result = new MyAccessResult();
         result.isPortalUser = ctx.isPortalUser;
         result.accessDenied = isAccessDenied(ctx);
+        result.canEditFeatures = ctx.isPortalUser
+            && c != null
+            && hasPortalRole(c.Portal_Roles__c, DEALER_PRINCIPAL_ROLE);
         result.accessHeadline = accessHeadline(ctx);
         result.accessDetail = accessDetail(ctx, dealer != null ? dealer.Name : null);
 
@@ -186,9 +198,6 @@ public with sharing class DealerPortalMyAccessController {
         identity.dealershipLinked = (dealer != null);
         result.identity = identity;
 
-        // ---- roles
-        result.roles = buildRoles(c != null ? c.Portal_Roles__c : null);
-
         // ---- feature chips
         result.features = buildFeatures(c != null ? c.Features__c : null);
 
@@ -198,11 +207,8 @@ public with sharing class DealerPortalMyAccessController {
         // ---- dealer coverage
         result.coverage = buildCoverage(dealer != null ? dealer.Id : null);
 
-        // ---- permission checklist
-        Set<String> assignedPermissionSets = DealerPortalMyAccessData.getAssignedPermissionSetNames(userId);
-        Boolean canPay = PortalApplicationAccess.hasFeature('Can Pay');
-        Boolean canInvoice = PortalApplicationAccess.hasFeature('Can Invoice');
-        result.checks = buildChecks(ctx.isPortalUser, canPay, canInvoice, assignedPermissionSets);
+        // ---- access checklist (Contact.Features__c is the only source)
+        result.checks = buildChecks(ctx.isPortalUser, parseFeatures(c != null ? c.Features__c : null));
 
         // ---- effective record scope (same rule as the portal list view)
         ScopeInfo scope = new ScopeInfo();
@@ -215,41 +221,155 @@ public with sharing class DealerPortalMyAccessController {
         return result;
     }
 
-    // ------------------------------------------------------- data builders
+    // ------------------------------------------------------- write entry point
 
-    @TestVisible
-    private static List<RoleInfo> buildRoles(String rolesRaw) {
-        List<RoleInfo> roles = new List<RoleInfo>();
-        if (String.isBlank(rolesRaw)) {
-            return roles;
+    /**
+     * Adds or removes one Contact.Features__c value on the RUNNING user's own
+     * Contact, only when that contact carries the Dealer Principal portal role.
+     * The UI flag (canEditFeatures) is never trusted: the role is re-read from
+     * the Contact in this transaction before anything is written.
+     *
+     * Returns the refreshed MyAccessResult so the component re-renders from
+     * server state (contact features + checks).
+     */
+    @AuraEnabled(cacheable=false)
+    public static MyAccessResult setFeatureAccess(String featureKey, Boolean enabled) {
+        try {
+            applyFeatureAccess(featureKey, enabled);
+            return buildMyAccess();
+        } catch (AuraHandledException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AuraHandledException('Unable to update your access checks: ' + e.getMessage());
         }
-        for (String raw : rolesRaw.split(';')) {
-            String value = raw == null ? '' : raw.trim();
-            if (String.isBlank(value)) {
-                continue;
+    }
+
+    private static void applyFeatureAccess(String featureKey, Boolean enabled) {
+        Id userId = UserInfo.getUserId();
+        PortalApplicationAccess.PortalContext ctx = PortalApplicationAccess.me();
+        if (ctx == null || !ctx.isPortalUser) {
+            throw handledError('Only a dealer portal Dealer Principal can change access checks.');
+        }
+
+        List<User> users = [
+            SELECT Id, ContactId
+            FROM User
+            WHERE Id = :userId
+            LIMIT 1
+        ];
+        if (users.isEmpty() || users[0].ContactId == null) {
+            throw handledError('Your user is not linked to a contact.');
+        }
+        Id contactId = users[0].ContactId;
+
+        List<Contact> contacts = [
+            SELECT Id, Portal_Roles__c, Features__c
+            FROM Contact
+            WHERE Id = :contactId
+            LIMIT 1
+        ];
+        if (contacts.isEmpty()) {
+            throw handledError('Your contact record could not be read.');
+        }
+        Contact c = contacts[0];
+
+        if (!hasPortalRole(c.Portal_Roles__c, DEALER_PRINCIPAL_ROLE)) {
+            throw handledError('Only a Dealer Principal can change access checks.');
+        }
+
+        String normalizedKey = featureKey == null ? '' : featureKey.trim().toLowerCase();
+        if (!FEATURE_VALUES.containsKey(normalizedKey)) {
+            throw handledError('Unknown access check: ' + (featureKey == null ? '' : featureKey));
+        }
+        String featureValue = FEATURE_VALUES.get(normalizedKey);
+
+        String updatedFeatures = applyFeatureValue(c.Features__c, featureValue, enabled == true);
+        if (updatedFeatures == c.Features__c) {
+            return;
+        }
+
+        // The dealer portal profile is read-only on Contact, so this narrow
+        // write lives in the without-sharing data helper, matching the portal's
+        // other self-service operations. Authorization is already enforced above
+        // and the contact id comes from UserInfo.getUserId(), never from the UI.
+        DealerPortalMyAccessData.updateContactFeatures(contactId, updatedFeatures);
+    }
+
+    /**
+     * Adds (enabled=true) or removes (enabled=false) one exact picklist value in
+     * a Contact.Features__c multipicklist string while preserving every other
+     * value and its order. Comparison is case-insensitive and trims whitespace.
+     */
+    @TestVisible
+    private static String applyFeatureValue(String current, String featureValue, Boolean enabled) {
+        List<String> values = new List<String>();
+        Set<String> seen = new Set<String>();
+        if (String.isNotBlank(current)) {
+            for (String part : current.split(';')) {
+                if (String.isBlank(part)) {
+                    continue;
+                }
+                String value = part.trim();
+                String norm = normalize(value);
+                if (!seen.contains(norm)) {
+                    seen.add(norm);
+                    values.add(value);
+                }
             }
-            RoleInfo info = new RoleInfo();
-            info.value = value;
-            info.meaning = roleMeaning(value);
-            roles.add(info);
         }
-        return roles;
+
+        String targetNorm = normalize(featureValue);
+        Boolean present = seen.contains(targetNorm);
+        if (enabled == true) {
+            if (!present) {
+                values.add(featureValue);
+            }
+        } else if (present) {
+            List<String> remaining = new List<String>();
+            for (String value : values) {
+                if (normalize(value) != targetNorm) {
+                    remaining.add(value);
+                }
+            }
+            values = remaining;
+        }
+        return String.join(values, ';');
     }
 
     @TestVisible
-    private static String roleMeaning(String value) {
-        String key = value == null ? '' : value.trim().toLowerCase();
-        if (key == 'dealer principal') {
-            return 'Whole dealership — sees every application at the dealership, regardless of the Sales Rep.';
+    private static Boolean hasPortalRole(String rolesRaw, String role) {
+        if (String.isBlank(rolesRaw) || String.isBlank(role)) {
+            return false;
         }
-        if (key == 'sales rep') {
-            return 'Own rep scope — sees applications where they are the Sales Rep, plus unassigned applications they own.';
+        String target = normalize(role);
+        for (String part : rolesRaw.split(';')) {
+            if (part != null && normalize(part) == target) {
+                return true;
+            }
         }
-        if (key == 'territory manager') {
-            return 'Own rep scope — same rule as Sales Rep, not dealership-wide.';
-        }
-        return 'Own rep scope — any non-Dealer Principal role follows the rep rule.';
+        return false;
     }
+
+    private static Set<String> parseFeatures(String featuresRaw) {
+        Set<String> features = new Set<String>();
+        if (String.isBlank(featuresRaw)) {
+            return features;
+        }
+        for (String part : featuresRaw.split(';')) {
+            if (String.isNotBlank(part)) {
+                features.add(normalize(part));
+            }
+        }
+        return features;
+    }
+
+    private static AuraHandledException handledError(String message) {
+        AuraHandledException e = new AuraHandledException(message);
+        e.setMessage(message);
+        return e;
+    }
+
+    // ------------------------------------------------------- data builders
 
     @TestVisible
     private static List<FeatureInfo> buildFeatures(String featuresRaw) {
@@ -320,52 +440,36 @@ public with sharing class DealerPortalMyAccessController {
 
     @TestVisible
     private static List<PermissionCheck> buildChecks(
-            Boolean isPortalUser,
-            Boolean canPay,
-            Boolean canInvoice,
-            Set<String> assignedPermissionSets) {
-        Set<String> assigned = assignedPermissionSets == null
-            ? new Set<String>()
-            : assignedPermissionSets;
+            Boolean isPortalUser, Set<String> features) {
+        Set<String> normalized = new Set<String>();
+        if (features != null) {
+            for (String value : features) {
+                if (String.isNotBlank(value)) {
+                    normalized.add(normalize(value));
+                }
+            }
+        }
         List<PermissionCheck> checks = new List<PermissionCheck>();
 
         checks.add(featureCheck('can-pay', 'Can Pay',
             'Make a payment / pay an invoice in the portal.',
-            'Can Pay', isPortalUser, canPay));
+            'Can Pay', isPortalUser, normalized));
 
         checks.add(featureCheck('can-invoice', 'Can Invoice',
             'Use invoicing actions in the portal.',
-            'Can Invoice', isPortalUser, canInvoice));
+            'Can Invoice', isPortalUser, normalized));
 
-        checks.add(permissionSetCheck('signature-pad', 'Dealer signature pad',
+        checks.add(featureCheck('can-bulk-pay', 'Can Bulk Pay',
+            'Pay several invoices at once from the portal.',
+            'Can Bulk Pay', isPortalUser, normalized));
+
+        checks.add(featureCheck('can-sign', 'Can Sign',
             'Open the dealer signature pad and sign contract documents.',
-            'SIG_Portal_Signature_Pad', 'SIG Portal Signature Pad',
-            isPortalUser, assigned));
+            'Can Sign', isPortalUser, normalized));
 
-        checks.add(permissionSetCheck('contract-pdf', 'Contract PDF access',
-            'Read/edit the dealer registration number used on dealer portal contract PDFs.',
-            'DealerPortal_Contract_PDF_Access', 'Dealer Portal Contract PDF Access',
-            isPortalUser, assigned));
-
-        checks.add(permissionSetCheck('portal-schema-read', 'Portal schema read',
-            'Read the dealer location / coverage schema used by portal screens.',
-            'Dealer_Portal_Schema_Read', 'Dealer Portal Schema Read',
-            isPortalUser, assigned));
-
-        checks.add(permissionSetCheck('portal-option-read', 'Portal option catalogue read',
-            'Read the Option__c catalogue for dealer portal users.',
-            'Dealer_Portal_Option_Read', 'Dealer Portal Option Read',
-            isPortalUser, assigned));
-
-        checks.add(permissionSetCheck('cancellation-form', 'Cancellation form',
-            'Open and submit the dealer portal cancellation request.',
-            'Cancellation_Portal_User', 'Cancellation Portal User',
-            isPortalUser, assigned));
-
-        checks.add(permissionSetCheck('cancellation-files', 'Cancellation signature files / PDF',
-            'Store cancellation signature files, the signed cancellation PDF, and render the cancellation PDF page.',
-            'Cancellation_Portal_File_Access', 'Cancellation Portal File Access',
-            isPortalUser, assigned));
+        checks.add(featureCheck('can-cancel-application', 'Can Cancel Application',
+            'Open and submit a dealer portal cancellation request.',
+            'Can Cancel Application', isPortalUser, normalized));
 
         return checks;
     }
@@ -373,17 +477,18 @@ public with sharing class DealerPortalMyAccessController {
     @TestVisible
     private static PermissionCheck featureCheck(
             String key, String label, String description, String feature,
-            Boolean isPortalUser, Boolean featurePresent) {
+            Boolean isPortalUser, Set<String> features) {
         PermissionCheck check = new PermissionCheck();
         check.key = key;
         check.label = label;
         check.description = description;
         check.source = 'Contact.Features__c — ' + feature;
+        Boolean featurePresent = features != null && features.contains(normalize(feature));
         if (isPortalUser != true) {
             check.granted = true;
             check.bypassed = true;
             check.detail = 'Internal user — portal feature checks do not apply.';
-        } else if (featurePresent == true) {
+        } else if (featurePresent) {
             check.granted = true;
             check.bypassed = false;
             check.detail = 'Feature "' + feature + '" is present on your contact.';
@@ -398,34 +503,8 @@ public with sharing class DealerPortalMyAccessController {
         return check;
     }
 
-    @TestVisible
-    private static PermissionCheck permissionSetCheck(
-            String key, String label, String description,
-            String permissionSetName, String permissionSetLabel,
-            Boolean isPortalUser, Set<String> assignedPermissionSets) {
-        PermissionCheck check = new PermissionCheck();
-        check.key = key;
-        check.label = label;
-        check.description = description;
-        check.source = 'Permission set — ' + permissionSetLabel;
-        Boolean has = assignedPermissionSets != null && assignedPermissionSets.contains(permissionSetName);
-        if (isPortalUser != true) {
-            check.granted = true;
-            check.bypassed = true;
-            check.detail = 'Internal user — portal permission-set checks do not apply.';
-        } else if (has) {
-            check.granted = true;
-            check.bypassed = false;
-            check.detail = 'Assigned via the ' + permissionSetLabel + ' permission set.';
-        } else {
-            check.granted = false;
-            check.bypassed = false;
-            check.detail = 'Not assigned — the ' + permissionSetLabel + ' permission set is missing.';
-        }
-        check.statusLabel = check.bypassed
-            ? 'Internal user — not restricted'
-            : (check.granted ? 'Granted' : 'Not granted');
-        return check;
+    private static String normalize(String value) {
+        return value == null ? '' : value.trim().toLowerCase();
     }
 
     // ------------------------------------------------------------- access copy
